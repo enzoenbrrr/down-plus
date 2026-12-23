@@ -113,7 +113,7 @@ export function LiquidGlassGroup({
 
     const smoothstep = (x: number) => {
       const t = Math.max(0, Math.min(1, x));
-      return t * t * (3 - 2 * t);
+      return t * t * t * (t * (t * 6 - 15) + 10);
     };
 
     const tick = (now: number) => {

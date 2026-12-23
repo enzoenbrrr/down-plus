@@ -796,20 +796,20 @@
     grid-template-rows: 0fr;
     margin-block-end: 0;
     pointer-events: none;
-    /* Closing: snappy contraction into centered droplet, then quick reabsorption into top-center */
+    /* Closing: snappy ease-in-out contraction into centered droplet, then reabsorption into top-center */
     transition:
-      grid-template-rows 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s,
-      margin-block-end 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s;
+      grid-template-rows 0.3s cubic-bezier(0.65, 0, 0.35, 1) 0.1s,
+      margin-block-end 0.3s cubic-bezier(0.65, 0, 0.35, 1) 0.1s;
   }
 
   .kino-preview-slot.is-open {
     grid-template-rows: 1fr;
     margin-block-end: 16px;
     pointer-events: auto;
-    /* Opening: lift out of top-center immediately */
+    /* Opening: smooth ease-in-out lift out of top-center */
     transition:
-      grid-template-rows 0.64s cubic-bezier(0.32, 0.06, 0.18, 1) 0s,
-      margin-block-end 0.64s cubic-bezier(0.32, 0.06, 0.18, 1) 0s;
+      grid-template-rows 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      margin-block-end 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0s;
   }
 
   .kino-preview-slot-inner {
@@ -830,9 +830,9 @@
     translate: 0 10px;
     scale: 0.14 0.56;
     transition:
-      scale 0.24s cubic-bezier(0.4, 0, 0.2, 1) 0s,
-      translate 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s,
-      max-block-size 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s;
+      scale 0.26s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      translate 0.3s cubic-bezier(0.65, 0, 0.35, 1) 0.1s,
+      max-block-size 0.3s cubic-bezier(0.65, 0, 0.35, 1) 0.1s;
   }
 
   .kino-preview-blob.is-open {
@@ -842,9 +842,9 @@
     translate: 0 0;
     scale: 1 1;
     transition:
-      translate 0.6s cubic-bezier(0.32, 0.06, 0.18, 1) 0s,
-      max-block-size 0.6s cubic-bezier(0.32, 0.06, 0.18, 1) 0s,
-      scale 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
+      translate 0.6s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      max-block-size 0.6s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      scale 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0.2s;
   }
 
   .kino-preview-card {
@@ -860,14 +860,14 @@
     overflow: clip;
     opacity: 0;
     transition:
-      opacity 0.1s var(--ease-gentle) 0s,
+      opacity 0.12s ease-in-out 0s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 
   .kino-preview-blob.is-open .kino-preview-card {
     opacity: 1;
     transition:
-      opacity 0.44s var(--ease-smooth) 0.28s,
+      opacity 0.42s ease-in-out 0.26s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 
