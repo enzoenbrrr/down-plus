@@ -1,7 +1,7 @@
 {
   "name": "down-plus",
   "private": true,
-  "version": "26.12.23-beta",
+  "version": "26.12.23-beta.2",
   "description": "DOWN+ — Téléchargeur vidéo et audio Windows rapide propulsé par yt-dlp et FFmpeg",
   "type": "module",
   "scripts": {
