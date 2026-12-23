@@ -774,7 +774,22 @@
     pointer-events: none;
   }
 
+  /* SVG metaball meniscus spanning from the top edge of the input to the bottom of the bubble */
+  .kino-liquid-bridge {
+    position: absolute;
+    inset-block-end: -34px;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    inline-size: min(360px, 82%);
+    block-size: 110px;
+    z-index: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+
   .kino-preview-island {
+    position: relative;
+    z-index: 1;
     inline-size: 100%;
     overflow: hidden;
     pointer-events: auto;

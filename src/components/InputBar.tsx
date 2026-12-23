@@ -680,6 +680,7 @@ export const InputBar = memo(function InputBar({
   const qualityPopId = `pop-q-${uid}`;
   const fpsPopId = `pop-f-${uid}`;
   const formatPopId = `pop-fmt-${uid}`;
+  const gooFilterId = `goo-${uid}`;
   const destPopId = `pop-dest-${uid}`;
 
   const isLocalMode = localFiles.length > 0;
@@ -1284,46 +1285,48 @@ export const InputBar = memo(function InputBar({
     ? { opacity: 0 }
     : {
         opacity: 0,
-        y: 54,
-        scaleX: 0.3,
-        scaleY: 0.26,
-        borderRadius: 999,
+        y: 64,
+        scaleX: 0.34,
+        scaleY: 0.32,
+        borderRadius: 44,
       };
 
   const islandAnimate = prefersReducedMotion
     ? { opacity: 1 }
     : {
-        opacity: 1,
-        y: 0,
-        scaleX: 1,
-        scaleY: 1,
-        borderRadius: 16,
+        opacity: [0, 1, 1, 1],
+        y: [64, 18, -3, 0],
+        // True water-drop squash & stretch: pulls tall & narrow while attached,
+        // snaps wide after meniscus breaks, then settles smoothly
+        scaleX: [0.34, 0.72, 1.025, 1],
+        scaleY: [0.32, 1.14, 0.965, 1],
+        borderRadius: [44, 28, 17, 16],
       };
 
   const islandTransition = prefersReducedMotion
     ? { duration: 0.16 }
     : {
-        y: { type: "spring" as const, stiffness: 320, damping: 24, mass: 0.84 },
-        scaleY: { type: "spring" as const, stiffness: 340, damping: 22, mass: 0.84 },
-        scaleX: { type: "spring" as const, stiffness: 240, damping: 21, mass: 0.96, delay: 0.04 },
-        borderRadius: { type: "spring" as const, stiffness: 250, damping: 24, delay: 0.03 },
-        opacity: { duration: 0.18, ease: "easeOut" as const },
+        duration: 0.68,
+        times: [0, 0.34, 0.72, 1],
+        ease: [
+          [0.22, 1, 0.36, 1] as const,
+          [0.32, 0.72, 0, 1] as const,
+          [0.22, 1, 0.36, 1] as const,
+        ],
       };
 
   const islandExit = prefersReducedMotion
     ? { opacity: 0, transition: { duration: 0.14 } }
     : {
-        opacity: 0,
-        y: 48,
-        scaleX: 0.32,
-        scaleY: 0.24,
-        borderRadius: 999,
+        opacity: [1, 1, 0],
+        y: [0, 22, 62],
+        scaleX: [1, 0.66, 0.34],
+        scaleY: [1, 1.12, 0.32],
+        borderRadius: [16, 28, 44],
         transition: {
-          scaleX: { type: "spring" as const, stiffness: 430, damping: 32 },
-          y: { type: "spring" as const, stiffness: 380, damping: 32, delay: 0.03 },
-          scaleY: { type: "spring" as const, stiffness: 400, damping: 32, delay: 0.03 },
-          borderRadius: { duration: 0.22, ease: [0.4, 0, 0.2, 1] as const },
-          opacity: { duration: 0.18, delay: 0.06, ease: "easeIn" as const },
+          duration: 0.44,
+          times: [0, 0.45, 1],
+          ease: [0.4, 0, 0.2, 1] as const,
         },
       };
 
@@ -1335,10 +1338,10 @@ export const InputBar = memo(function InputBar({
         transition: { duration: 0.12 },
       }
     : {
-        initial: { opacity: 0, y: 6, filter: "blur(5px)" },
+        initial: { opacity: 0, y: 8, filter: "blur(5px)" },
         animate: { opacity: 1, y: 0, filter: "blur(0px)" },
-        exit: { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } },
-        transition: { duration: 0.34, delay: 0.09, ease: [0.22, 1, 0.36, 1] as const },
+        exit: { opacity: 0, y: 6, filter: "blur(4px)", transition: { duration: 0.12 } },
+        transition: { duration: 0.36, delay: 0.14, ease: [0.22, 1, 0.36, 1] as const },
       };
 
   return (
@@ -1347,6 +1350,88 @@ export const InputBar = memo(function InputBar({
         className={`kino-preview-island-anchor ${hasRenderablePreview ? "is-open" : ""} ${isMultiLocalPreview ? "is-multi" : ""}`}
       >
         <LazyMotion features={domAnimation}>
+          {/* Real SVG Metaball / Gooey liquid bridge that stretches and snaps as the drop detaches */}
+          {!prefersReducedMotion && (
+            <AnimatePresence>
+              {hasRenderablePreview && (
+                <m.svg
+                  key="liquid-bridge"
+                  className="kino-liquid-bridge"
+                  viewBox="0 0 360 110"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  initial={{ opacity: 0 }}
+                  animate={{
+                    opacity: [0, 0.68, 0.58, 0],
+                    transition: { duration: 0.62, times: [0, 0.16, 0.54, 1], ease: "easeOut" },
+                  }}
+                  exit={{
+                    opacity: [0, 0.65, 0.5, 0],
+                    transition: { duration: 0.44, times: [0, 0.28, 0.74, 1], ease: "easeInOut" },
+                  }}
+                >
+                  <defs>
+                    <filter id={gooFilterId} x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="blur" />
+                      <feColorMatrix
+                        in="blur"
+                        mode="matrix"
+                        values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
+                        result="goo"
+                      />
+                    </filter>
+                    {/* Solid alpha inside the metaball filter so the threshold forms a true concave neck;
+                        overall glass translucency is controlled on the outer <m.svg> opacity. */}
+                    <linearGradient id={`${gooFilterId}-grad`} x1="0" y1="1" x2="0" y2="0">
+                      <stop offset="0%" stopColor="#2b2926" />
+                      <stop offset="50%" stopColor="#3c342a" />
+                      <stop offset="100%" stopColor="#2d2b28" />
+                    </linearGradient>
+                  </defs>
+                  <g filter={`url(#${gooFilterId})`}>
+                    {/* Liquid surface anchored inside the top edge of the input bar */}
+                    <rect
+                      x="70"
+                      y="72"
+                      width="220"
+                      height="30"
+                      rx="15"
+                      fill={`url(#${gooFilterId}-grad)`}
+                    />
+                    {/* Detaching water droplet that rises from inside the input, stretches a concave neck, and snaps */}
+                    <m.rect
+                      rx="18"
+                      fill={`url(#${gooFilterId}-grad)`}
+                      initial={{ x: 132, y: 72, width: 96, height: 28 }}
+                      animate={{
+                        x: [132, 118, 60],
+                        y: [72, 42, 12],
+                        width: [96, 124, 240],
+                        height: [28, 36, 30],
+                        transition: {
+                          duration: 0.54,
+                          times: [0, 0.44, 1],
+                          ease: [0.22, 1, 0.36, 1],
+                        },
+                      }}
+                      exit={{
+                        x: [60, 120, 136],
+                        y: [12, 44, 74],
+                        width: [240, 120, 88],
+                        height: [30, 34, 24],
+                        transition: {
+                          duration: 0.42,
+                          times: [0, 0.5, 1],
+                          ease: [0.4, 0, 0.2, 1],
+                        },
+                      }}
+                    />
+                  </g>
+                </m.svg>
+              )}
+            </AnimatePresence>
+          )}
+
           <AnimatePresence>
             {hasRenderablePreview && (
               <m.div
