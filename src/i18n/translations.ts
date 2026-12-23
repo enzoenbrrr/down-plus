@@ -168,8 +168,7 @@ export interface Translations {
     cookiesNone: string;
     clearCache: string;
     updatesTitle: string;
-    checkDownPlus: string;
-    checkEngines: string;
+    checkAllUpdates: string;
     checking: string;
     versionAvailable: (v: string) => string;
     versionAvailableShort: (v: string) => string;
@@ -435,8 +434,7 @@ const FR: Translations = {
     cookiesNone: "Aucun",
     clearCache: "Vider le cache yt-dlp",
     updatesTitle: "Mises à jour & moteurs",
-    checkDownPlus: "Vérifier DOWN+",
-    checkEngines: "Vérifier les moteurs",
+    checkAllUpdates: "Vérifier les mises à jour",
     checking: "Vérification…",
     versionAvailable: (v) => `v${v} disponible`,
     versionAvailableShort: (v) => `v${v} dispo`,
@@ -697,8 +695,7 @@ const EN: Translations = {
     cookiesNone: "None",
     clearCache: "Clear yt-dlp cache",
     updatesTitle: "Updates & engines",
-    checkDownPlus: "Check DOWN+",
-    checkEngines: "Check engines",
+    checkAllUpdates: "Check for updates",
     checking: "Checking…",
     versionAvailable: (v) => `v${v} available`,
     versionAvailableShort: (v) => `v${v} ready`,
@@ -961,8 +958,7 @@ const RU: Translations = {
     cookiesNone: "Нет",
     clearCache: "Очистить кэш yt-dlp",
     updatesTitle: "Обновления и компоненты",
-    checkDownPlus: "Проверить DOWN+",
-    checkEngines: "Проверить компоненты",
+    checkAllUpdates: "Проверить обновления",
     checking: "Проверка…",
     versionAvailable: (v) => `Доступна v${v}`,
     versionAvailableShort: (v) => `v${v} доступна`,

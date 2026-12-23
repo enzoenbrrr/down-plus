@@ -445,10 +445,11 @@ async fn fetch_github_latest_tag(repo: &str) -> Option<String> {
 }
 
 pub async fn check_tools_updates(settings: &AppSettings) -> Result<ToolsStatus, String> {
-    let (mut status, ytdlp_latest, ffmpeg_latest) = tokio::join!(
+    let (mut status, ytdlp_latest, ffmpeg_latest, deno_latest) = tokio::join!(
         get_tools_status(settings),
         fetch_github_latest_tag("yt-dlp/yt-dlp"),
-        fetch_github_latest_tag("GyanD/codexffmpeg")
+        fetch_github_latest_tag("GyanD/codexffmpeg"),
+        fetch_github_latest_tag("denoland/deno")
     );
 
     status.ytdlp.latest_version = ytdlp_latest.clone();
@@ -458,6 +459,16 @@ pub async fn check_tools_updates(settings: &AppSettings) -> Result<ToolsStatus, 
     status.ffmpeg.latest_version = ffmpeg_latest.clone();
     status.ffmpeg.update_available =
         is_newer_version(status.ffmpeg.version.as_deref(), ffmpeg_latest.as_deref());
+
+    if !status.js_runtime.installed || status.js_runtime.name.eq_ignore_ascii_case("Deno") {
+        status.js_runtime.latest_version = deno_latest.clone();
+        status.js_runtime.update_available =
+            is_newer_version(status.js_runtime.version.as_deref(), deno_latest.as_deref());
+    } else {
+        // Non-Deno system runtime (Node.js / Bun / QuickJS) is managed externally
+        status.js_runtime.latest_version = status.js_runtime.version.clone();
+        status.js_runtime.update_available = false;
+    }
 
     Ok(status)
 }

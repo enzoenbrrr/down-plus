@@ -540,11 +540,11 @@ export async function getToolsStatus(): Promise<ToolsStatus> {
         updateAvailable: false,
       },
       jsRuntime: {
-        name: "Node.js",
+        name: "Deno",
         installed: true,
-        version: "25.9.0",
-        path: "C:\\Program Files\\nodejs\\node.exe",
-        source: "Système",
+        version: "2.3.1",
+        path: "C:\\Users\\enzo1\\AppData\\Local\\DOWN+\\bin\\deno.exe",
+        source: "DOWN+ Local",
         latestVersion: null,
         updateAvailable: false,
       },
@@ -564,6 +564,8 @@ export async function checkToolsUpdates(): Promise<ToolsStatus> {
     base.ytdlp.updateAvailable = true;
     base.ffmpeg.latestVersion = "8.0.1";
     base.ffmpeg.updateAvailable = false;
+    base.jsRuntime.latestVersion = "2.3.1";
+    base.jsRuntime.updateAvailable = false;
     return base;
   }
   return invoke<ToolsStatus>("check_tools_updates");

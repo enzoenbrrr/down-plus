@@ -164,25 +164,23 @@ interface SettingsViewProps {
   settings: AppSettings;
   toolsStatus: ToolsStatus | null;
   updateLogs: UpdateLogEvent[];
-  checkingUpdates: boolean;
+  checkingAllUpdates: boolean;
   updatingTool: string | null;
   onUpdateSettings: (next: AppSettings) => Promise<void>;
   onPickOutputFolder: () => Promise<void>;
   onResetOutputFolder: () => Promise<void>;
   onOpenOutputFolder: () => Promise<void>;
-  onCheckUpdates: () => Promise<void>;
+  onCheckAllUpdates: () => Promise<void>;
   onUpdateYtdlp: () => Promise<void>;
   onUpdateFfmpeg: () => Promise<void>;
   onInstallDeno: () => Promise<void>;
   onClearYtdlpCache: () => Promise<void>;
   appVersion: string;
   appUpdate: AvailableAppUpdate | null;
-  checkingAppUpdate: boolean;
   appUpdateCheckedOnce: boolean;
   installingAppUpdate: boolean;
   appUpdateProgress: AppUpdateProgress | null;
   appUpdateError: string | null;
-  onCheckAppUpdate: () => Promise<void>;
   onInstallAppUpdate: () => Promise<void>;
   scrollToUpdatesNonce?: number;
   onConsumeScrollToUpdates?: () => void;
@@ -192,25 +190,23 @@ export function SettingsView({
   settings,
   toolsStatus,
   updateLogs,
-  checkingUpdates,
+  checkingAllUpdates,
   updatingTool,
   onUpdateSettings,
   onPickOutputFolder,
   onResetOutputFolder,
   onOpenOutputFolder,
-  onCheckUpdates,
+  onCheckAllUpdates,
   onUpdateYtdlp,
   onUpdateFfmpeg,
   onInstallDeno,
   onClearYtdlpCache,
   appVersion,
   appUpdate,
-  checkingAppUpdate,
   appUpdateCheckedOnce,
   installingAppUpdate,
   appUpdateProgress,
   appUpdateError,
-  onCheckAppUpdate,
   onInstallAppUpdate,
   scrollToUpdatesNonce = 0,
   onConsumeScrollToUpdates,
@@ -536,182 +532,240 @@ export function SettingsView({
           >
             <div className="settings-card-header">
               <h2 className="settings-card-title">{t.settings.updatesTitle}</h2>
-              <div className="settings-header-actions">
-                <button
-                  type="button"
-                  className="kino-btn"
-                  disabled={checkingAppUpdate || installingAppUpdate}
-                  onClick={onCheckAppUpdate}
-                >
-                  {checkingAppUpdate ? t.settings.checking : t.settings.checkDownPlus}
-                </button>
-                <button
-                  type="button"
-                  className="kino-btn kino-btn-accent"
-                  disabled={checkingUpdates || updatingTool !== null}
-                  onClick={onCheckUpdates}
-                >
-                  {checkingUpdates ? t.settings.checking : t.settings.checkEngines}
-                </button>
-              </div>
-            </div>
-
-            {/* DOWN+ App Row */}
-            <div className="tool-row">
-              <div className="tool-info">
-                <div className="tool-name-line">
-                  <span className="tool-name">DOWN+</span>
-                  <span className="tool-badge">v{appVersion}</span>
-                  {appUpdate ? (
-                    <span className="tool-badge is-update">
-                      {t.settings.versionAvailable(appUpdate.version)}
-                    </span>
-                  ) : appUpdateCheckedOnce && !appUpdateError ? (
-                    <span className="tool-badge is-ok">{t.settings.upToDate}</span>
-                  ) : null}
-                </div>
-                {appUpdateError && <span className="tool-path">{appUpdateError}</span>}
-              </div>
-
-              {appUpdate && (
-                <button
-                  type="button"
-                  className="kino-btn kino-btn-accent"
-                  disabled={installingAppUpdate}
-                  onClick={onInstallAppUpdate}
-                >
-                  {installingAppUpdate
-                    ? appUpdateProgress?.percent != null
-                      ? `${appUpdateProgress.percent}%`
-                      : t.settings.installing
-                    : t.settings.update}
-                </button>
-              )}
-            </div>
-
-            {installingAppUpdate && (
-              <progress
-                className="kino-progress setup-progress-bar"
-                max={100}
-                value={appUpdateProgress?.percent ?? undefined}
-                aria-label={t.settings.appUpdateProgressAria}
-              />
-            )}
-
-            {/* yt-dlp Row */}
-            <div className="tool-row" title={toolsStatus?.ytdlp.path ?? undefined}>
-              <div className="tool-info">
-                <div className="tool-name-line">
-                  <span className="tool-name">yt-dlp</span>
-                  {toolsStatus?.ytdlp.installed ? (
-                    <span className="tool-badge">v{toolsStatus.ytdlp.version ?? "?"}</span>
-                  ) : (
-                    <span className="tool-badge is-missing">{t.settings.missing}</span>
-                  )}
-                  {toolsStatus?.ytdlp.latestVersion && (
-                    <span
-                      className={`tool-badge ${
-                        toolsStatus.ytdlp.updateAvailable ? "is-update" : "is-ok"
-                      }`}
-                    >
-                      {toolsStatus.ytdlp.updateAvailable
-                        ? t.settings.versionAvailableShort(toolsStatus.ytdlp.latestVersion)
-                        : t.settings.upToDate}
-                    </span>
-                  )}
-                </div>
-              </div>
-
               <button
                 type="button"
-                className={`kino-btn ${
-                  toolsStatus?.ytdlp.updateAvailable || !toolsStatus?.ytdlp.installed
-                    ? "kino-btn-accent"
-                    : ""
-                }`}
-                disabled={updatingTool !== null}
-                onClick={onUpdateYtdlp}
+                className="kino-btn kino-btn-accent"
+                disabled={checkingAllUpdates || updatingTool !== null || installingAppUpdate}
+                onClick={onCheckAllUpdates}
               >
-                {updatingTool === "yt-dlp"
-                  ? t.settings.updating
-                  : toolsStatus?.ytdlp.installed
-                    ? t.settings.update
-                    : t.settings.install}
+                <UiIcon
+                  name="refresh"
+                  size={12}
+                  className={checkingAllUpdates ? "kino-spin" : undefined}
+                />
+                <span>{checkingAllUpdates ? t.settings.checking : t.settings.checkAllUpdates}</span>
               </button>
             </div>
 
-            {/* FFmpeg Row */}
-            <div className="tool-row" title={toolsStatus?.ffmpeg.path ?? undefined}>
-              <div className="tool-info">
-                <div className="tool-name-line">
-                  <span className="tool-name">FFmpeg</span>
-                  {toolsStatus?.ffmpeg.installed ? (
-                    <span className="tool-badge">v{toolsStatus.ffmpeg.version ?? "?"}</span>
-                  ) : (
-                    <span className="tool-badge is-missing">{t.settings.missing}</span>
-                  )}
-                  {toolsStatus?.ffmpeg.latestVersion && (
-                    <span
-                      className={`tool-badge ${
-                        toolsStatus.ffmpeg.updateAvailable ? "is-update" : "is-ok"
-                      }`}
-                    >
-                      {toolsStatus.ffmpeg.updateAvailable
-                        ? t.settings.versionAvailableShort(toolsStatus.ffmpeg.latestVersion)
-                        : t.settings.upToDate}
-                    </span>
-                  )}
-                </div>
-              </div>
+            {(() => {
+              const appIsUpToDate = appUpdateCheckedOnce && !appUpdate && !appUpdateError;
+              const ytdlp = toolsStatus?.ytdlp;
+              const ffmpeg = toolsStatus?.ffmpeg;
+              const jsRuntime = toolsStatus?.jsRuntime;
 
-              <button
-                type="button"
-                className={`kino-btn ${
-                  toolsStatus?.ffmpeg.updateAvailable || !toolsStatus?.ffmpeg.installed
-                    ? "kino-btn-accent"
-                    : ""
-                }`}
-                disabled={updatingTool !== null}
-                onClick={onUpdateFfmpeg}
-              >
-                {updatingTool === "FFmpeg"
-                  ? t.settings.updating
-                  : toolsStatus?.ffmpeg.installed
-                    ? t.settings.update
-                    : t.settings.install}
-              </button>
-            </div>
+              const ytdlpUpToDate = Boolean(
+                ytdlp?.installed && ytdlp.latestVersion && !ytdlp.updateAvailable
+              );
+              const ffmpegUpToDate = Boolean(
+                ffmpeg?.installed && ffmpeg.latestVersion && !ffmpeg.updateAvailable
+              );
+              const jsUpToDate = Boolean(
+                jsRuntime?.installed && jsRuntime.latestVersion && !jsRuntime.updateAvailable
+              );
 
-            {/* JS Runtime Row */}
-            <div className="tool-row" title={toolsStatus?.jsRuntime.path ?? undefined}>
-              <div className="tool-info">
-                <div className="tool-name-line">
-                  <span className="tool-name">
-                    {t.settings.jsEngine(toolsStatus?.jsRuntime.name ?? "Deno")}
-                  </span>
-                  {toolsStatus?.jsRuntime.installed ? (
-                    <span className="tool-badge is-ok">
-                      v{toolsStatus.jsRuntime.version ?? "?"}
-                    </span>
-                  ) : (
-                    <span className="tool-badge is-missing">{t.settings.missing}</span>
+              const showYtdlpAction = Boolean(
+                toolsStatus &&
+                  (!ytdlp?.installed || ytdlp.updateAvailable || updatingTool === "yt-dlp")
+              );
+              const showFfmpegAction = Boolean(
+                toolsStatus &&
+                  (!ffmpeg?.installed || ffmpeg.updateAvailable || updatingTool === "FFmpeg")
+              );
+              const showJsAction = Boolean(
+                toolsStatus &&
+                  (!jsRuntime?.installed || jsRuntime.updateAvailable || updatingTool === "Deno")
+              );
+
+              return (
+                <>
+                  {/* DOWN+ App Row */}
+                  <div className="tool-row">
+                    <div className="tool-info">
+                      <div className="tool-name-line">
+                        <span className="tool-name">DOWN+</span>
+                        <span
+                          className={`tool-badge ${
+                            appIsUpToDate ? "is-ok" : appUpdate ? "is-outdated" : ""
+                          }`}
+                        >
+                          v{appVersion}
+                        </span>
+                        {appUpdate && (
+                          <span className="tool-badge is-update">→ v{appUpdate.version}</span>
+                        )}
+                      </div>
+                      {appUpdateError && <span className="tool-path">{appUpdateError}</span>}
+                    </div>
+
+                    {appUpdate || installingAppUpdate ? (
+                      <button
+                        type="button"
+                        className="kino-btn kino-btn-accent"
+                        disabled={installingAppUpdate}
+                        onClick={onInstallAppUpdate}
+                      >
+                        {installingAppUpdate
+                          ? appUpdateProgress?.percent != null
+                            ? `${appUpdateProgress.percent}%`
+                            : t.settings.installing
+                          : t.settings.update}
+                      </button>
+                    ) : appIsUpToDate ? (
+                      <span className="tool-status-pill is-ok">
+                        <UiIcon name="check" size={11} />
+                        <span>{t.settings.upToDate}</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {installingAppUpdate && (
+                    <progress
+                      className="kino-progress setup-progress-bar"
+                      max={100}
+                      value={appUpdateProgress?.percent ?? undefined}
+                      aria-label={t.settings.appUpdateProgressAria}
+                    />
                   )}
-                </div>
-              </div>
 
-              <button
-                type="button"
-                className={`kino-btn ${!toolsStatus?.jsRuntime.installed ? "kino-btn-accent" : ""}`}
-                disabled={updatingTool !== null}
-                onClick={onInstallDeno}
-              >
-                {updatingTool === "Deno"
-                  ? t.settings.installing
-                  : toolsStatus?.jsRuntime.name === "Deno"
-                    ? t.settings.update
-                    : t.settings.installDeno}
-              </button>
-            </div>
+                  {/* yt-dlp Row */}
+                  <div className="tool-row" title={ytdlp?.path ?? undefined}>
+                    <div className="tool-info">
+                      <div className="tool-name-line">
+                        <span className="tool-name">yt-dlp</span>
+                        {!toolsStatus ? (
+                          <span className="tool-badge">…</span>
+                        ) : ytdlp?.installed ? (
+                          <span
+                            className={`tool-badge ${
+                              ytdlpUpToDate ? "is-ok" : ytdlp.updateAvailable ? "is-outdated" : ""
+                            }`}
+                          >
+                            v{ytdlp.version ?? "?"}
+                          </span>
+                        ) : (
+                          <span className="tool-badge is-missing">{t.settings.missing}</span>
+                        )}
+                        {ytdlp?.updateAvailable && ytdlp.latestVersion && (
+                          <span className="tool-badge is-update">→ v{ytdlp.latestVersion}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {showYtdlpAction ? (
+                      <button
+                        type="button"
+                        className="kino-btn kino-btn-accent"
+                        disabled={updatingTool !== null}
+                        onClick={onUpdateYtdlp}
+                      >
+                        {updatingTool === "yt-dlp"
+                          ? t.settings.updating
+                          : ytdlp?.installed
+                            ? t.settings.update
+                            : t.settings.install}
+                      </button>
+                    ) : ytdlpUpToDate ? (
+                      <span className="tool-status-pill is-ok">
+                        <UiIcon name="check" size={11} />
+                        <span>{t.settings.upToDate}</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* FFmpeg Row */}
+                  <div className="tool-row" title={ffmpeg?.path ?? undefined}>
+                    <div className="tool-info">
+                      <div className="tool-name-line">
+                        <span className="tool-name">FFmpeg</span>
+                        {!toolsStatus ? (
+                          <span className="tool-badge">…</span>
+                        ) : ffmpeg?.installed ? (
+                          <span
+                            className={`tool-badge ${
+                              ffmpegUpToDate ? "is-ok" : ffmpeg.updateAvailable ? "is-outdated" : ""
+                            }`}
+                          >
+                            v{ffmpeg.version ?? "?"}
+                          </span>
+                        ) : (
+                          <span className="tool-badge is-missing">{t.settings.missing}</span>
+                        )}
+                        {ffmpeg?.updateAvailable && ffmpeg.latestVersion && (
+                          <span className="tool-badge is-update">→ v{ffmpeg.latestVersion}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {showFfmpegAction ? (
+                      <button
+                        type="button"
+                        className="kino-btn kino-btn-accent"
+                        disabled={updatingTool !== null}
+                        onClick={onUpdateFfmpeg}
+                      >
+                        {updatingTool === "FFmpeg"
+                          ? t.settings.updating
+                          : ffmpeg?.installed
+                            ? t.settings.update
+                            : t.settings.install}
+                      </button>
+                    ) : ffmpegUpToDate ? (
+                      <span className="tool-status-pill is-ok">
+                        <UiIcon name="check" size={11} />
+                        <span>{t.settings.upToDate}</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* JS Runtime Row */}
+                  <div className="tool-row" title={jsRuntime?.path ?? undefined}>
+                    <div className="tool-info">
+                      <div className="tool-name-line">
+                        <span className="tool-name">
+                          {t.settings.jsEngine(jsRuntime?.name ?? "Deno")}
+                        </span>
+                        {!toolsStatus ? (
+                          <span className="tool-badge">…</span>
+                        ) : jsRuntime?.installed ? (
+                          <span
+                            className={`tool-badge ${
+                              jsUpToDate ? "is-ok" : jsRuntime.updateAvailable ? "is-outdated" : ""
+                            }`}
+                          >
+                            v{jsRuntime.version ?? "?"}
+                          </span>
+                        ) : (
+                          <span className="tool-badge is-missing">{t.settings.missing}</span>
+                        )}
+                        {jsRuntime?.updateAvailable && jsRuntime.latestVersion && (
+                          <span className="tool-badge is-update">→ v{jsRuntime.latestVersion}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {showJsAction ? (
+                      <button
+                        type="button"
+                        className="kino-btn kino-btn-accent"
+                        disabled={updatingTool !== null}
+                        onClick={onInstallDeno}
+                      >
+                        {updatingTool === "Deno"
+                          ? t.settings.installing
+                          : jsRuntime?.installed
+                            ? t.settings.update
+                            : t.settings.installDeno}
+                      </button>
+                    ) : jsUpToDate ? (
+                      <span className="tool-status-pill is-ok">
+                        <UiIcon name="check" size={11} />
+                        <span>{t.settings.upToDate}</span>
+                      </span>
+                    ) : null}
+                  </div>
+                </>
+              );
+            })()}
 
             {updateLogs.length > 0 && (
               <div

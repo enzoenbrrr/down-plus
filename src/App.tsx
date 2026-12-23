@@ -735,24 +735,84 @@ export function App() {
     await handleUpdateSettings({ ...settings, outputDir: def });
   }, [settings, handleUpdateSettings]);
 
-  const handleCheckUpdates = useCallback(async () => {
+  const mergeUpdatedToolStatus = useCallback(
+    (fresh: ToolsStatus, updatedKey: "ytdlp" | "ffmpeg" | "jsRuntime"): ToolsStatus => {
+      const applyKey = (
+        key: "ytdlp" | "ffmpeg" | "jsRuntime",
+        prev: ToolsStatus | null
+      ) => {
+        const nextInfo = fresh[key];
+        if (key === updatedKey) {
+          return {
+            ...nextInfo,
+            latestVersion: nextInfo.installed ? nextInfo.version : nextInfo.latestVersion,
+            updateAvailable: false,
+          };
+        }
+        const prevInfo = prev?.[key];
+        if (prevInfo?.latestVersion) {
+          return {
+            ...nextInfo,
+            latestVersion: prevInfo.latestVersion,
+            updateAvailable: prevInfo.updateAvailable,
+          };
+        }
+        return nextInfo;
+      };
+
+      setToolsStatus((prev) => ({
+        ...fresh,
+        ytdlp: applyKey("ytdlp", prev),
+        ffmpeg: applyKey("ffmpeg", prev),
+        jsRuntime: applyKey("jsRuntime", prev),
+      }));
+      return fresh;
+    },
+    []
+  );
+
+  const handleCheckAllUpdates = useCallback(async () => {
     setCheckingUpdates(true);
-    try {
-      const updated = await checkToolsUpdates();
-      setToolsStatus(updated);
-    } catch (err) {
-      setUpdateLogs((prev) => [
-        ...prev,
-        {
-          tool: "Système",
-          line: err instanceof Error ? err.message : String(err),
-          done: true,
-          success: false,
-        },
-      ]);
-    } finally {
-      setCheckingUpdates(false);
-    }
+    setCheckingAppUpdate(true);
+    setAppUpdateError(null);
+
+    const checkAppPromise = (async () => {
+      try {
+        const found = await checkForAppUpdate();
+        setAppUpdate(found);
+        setAppUpdateCheckedOnce(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAppUpdateError(
+          msg.toLowerCase().includes("404") || msg.toLowerCase().includes("not found")
+            ? tRef.current.settings.noPublishedRelease
+            : msg
+        );
+      } finally {
+        setCheckingAppUpdate(false);
+      }
+    })();
+
+    const checkToolsPromise = (async () => {
+      try {
+        const updated = await checkToolsUpdates();
+        setToolsStatus(updated);
+      } catch (err) {
+        setUpdateLogs((prev) => [
+          ...prev,
+          {
+            tool: "Système",
+            line: err instanceof Error ? err.message : String(err),
+            done: true,
+            success: false,
+          },
+        ]);
+      } finally {
+        setCheckingUpdates(false);
+      }
+    })();
+
+    await Promise.allSettled([checkAppPromise, checkToolsPromise]);
   }, []);
 
   const handleUpdateYtdlp = useCallback(async () => {
@@ -760,7 +820,7 @@ export function App() {
     setUpdateLogs([]);
     try {
       const status = await updateYtdlp();
-      setToolsStatus(status);
+      mergeUpdatedToolStatus(status, "ytdlp");
     } catch (err) {
       setUpdateLogs((prev) => [
         ...prev,
@@ -774,14 +834,14 @@ export function App() {
     } finally {
       setUpdatingTool(null);
     }
-  }, []);
+  }, [mergeUpdatedToolStatus]);
 
   const handleUpdateFfmpeg = useCallback(async () => {
     setUpdatingTool("FFmpeg");
     setUpdateLogs([]);
     try {
       const status = await updateFfmpeg();
-      setToolsStatus(status);
+      mergeUpdatedToolStatus(status, "ffmpeg");
     } catch (err) {
       setUpdateLogs((prev) => [
         ...prev,
@@ -795,14 +855,14 @@ export function App() {
     } finally {
       setUpdatingTool(null);
     }
-  }, []);
+  }, [mergeUpdatedToolStatus]);
 
   const handleInstallDeno = useCallback(async () => {
     setUpdatingTool("Deno");
     setUpdateLogs([]);
     try {
       const status = await installDeno();
-      setToolsStatus(status);
+      mergeUpdatedToolStatus(status, "jsRuntime");
     } catch (err) {
       setUpdateLogs((prev) => [
         ...prev,
@@ -816,26 +876,7 @@ export function App() {
     } finally {
       setUpdatingTool(null);
     }
-  }, []);
-
-  const handleCheckAppUpdate = useCallback(async () => {
-    setCheckingAppUpdate(true);
-    setAppUpdateError(null);
-    try {
-      const found = await checkForAppUpdate();
-      setAppUpdate(found);
-      setAppUpdateCheckedOnce(true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setAppUpdateError(
-        msg.toLowerCase().includes("404") || msg.toLowerCase().includes("not found")
-          ? tRef.current.settings.noPublishedRelease
-          : msg
-      );
-    } finally {
-      setCheckingAppUpdate(false);
-    }
-  }, []);
+  }, [mergeUpdatedToolStatus]);
 
   const handleInstallAppUpdate = useCallback(async () => {
     if (!appUpdate || installingAppUpdate) return;
@@ -971,6 +1012,7 @@ export function App() {
     appUpdate ||
       toolsStatus?.ytdlp.updateAvailable ||
       toolsStatus?.ffmpeg.updateAvailable ||
+      toolsStatus?.jsRuntime.updateAvailable ||
       hasMissingTool
   );
 
@@ -1083,25 +1125,23 @@ export function App() {
             settings={settings}
             toolsStatus={toolsStatus}
             updateLogs={updateLogs}
-            checkingUpdates={checkingUpdates}
+            checkingAllUpdates={checkingUpdates || checkingAppUpdate}
             updatingTool={updatingTool}
             onUpdateSettings={handleUpdateSettings}
             onPickOutputFolder={handlePickOutputFolder}
             onResetOutputFolder={handleResetOutputFolder}
             onOpenOutputFolder={handleOpenOutputFolder}
-            onCheckUpdates={handleCheckUpdates}
+            onCheckAllUpdates={handleCheckAllUpdates}
             onUpdateYtdlp={handleUpdateYtdlp}
             onUpdateFfmpeg={handleUpdateFfmpeg}
             onInstallDeno={handleInstallDeno}
             onClearYtdlpCache={handleClearYtdlpCache}
             appVersion={appVersion}
             appUpdate={appUpdate}
-            checkingAppUpdate={checkingAppUpdate}
             appUpdateCheckedOnce={appUpdateCheckedOnce}
             installingAppUpdate={installingAppUpdate}
             appUpdateProgress={appUpdateProgress}
             appUpdateError={appUpdateError}
-            onCheckAppUpdate={handleCheckAppUpdate}
             onInstallAppUpdate={handleInstallAppUpdate}
             scrollToUpdatesNonce={scrollToUpdatesNonce}
             onConsumeScrollToUpdates={handleConsumeScrollToUpdates}
