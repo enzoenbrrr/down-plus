@@ -803,7 +803,7 @@
 
   .kino-preview-slot.is-open {
     grid-template-rows: 1fr;
-    margin-block-end: 14px;
+    margin-block-end: 16px;
     pointer-events: auto;
   }
 
