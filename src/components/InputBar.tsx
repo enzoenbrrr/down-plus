@@ -1289,7 +1289,7 @@ export const InputBar = memo(function InputBar({
 
   function handlePreviewCardClick(e: MouseEvent<HTMLDivElement>) {
     if (!canClickPreviewToSubmit) return;
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button, .kino-popover, .kino-preview-footer")) return;
     submitCurrent().catch(() => {});
   }
 
@@ -1301,6 +1301,412 @@ export const InputBar = memo(function InputBar({
       submitCurrent().catch(() => {});
     }
   }
+
+  const previewOptionsFooter = (
+    <div className="kino-preview-footer">
+      <div className="kino-option-pills">
+        {isLocalMode ? (
+          <>
+            {!convTargetIsAudio && hasAnyLocalVideo ? (
+              <>
+                <button
+                  type="button"
+                  className="kino-option-trigger is-detected"
+                  disabled={isDisabled}
+                  tabIndex={showPreview ? 0 : -1}
+                  {...({ popovertarget: qualityPopId } as Record<string, string>)}
+                  title={t.input.resolutionTitle}
+                >
+                  <UiIcon name="screen" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">
+                    {convVideoQuality === "Originale"
+                      ? t.input.originalLabel
+                      : convVideoQuality}
+                  </span>
+                </button>
+                <div
+                  id={qualityPopId}
+                  {...({ popover: "auto" } as Record<string, string>)}
+                  className="kino-popover"
+                >
+                  <span className="kino-popover-group-label">{t.input.resolutionGroup}</span>
+                  {CONVERTER_VIDEO_QUALITIES.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className={`kino-popover-option ${convVideoQuality === q ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setConvVideoQuality(q);
+                        closePopover(qualityPopId);
+                      }}
+                    >
+                      <span>{formatConvQualityLabel(q, t)}</span>
+                      {convVideoQuality === q && <UiIcon name="check" size={11} />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                {hasAnyLocalVideo ? (
+                  <button
+                    type="button"
+                    className="kino-option-trigger is-audio"
+                    disabled={isDisabled}
+                    tabIndex={showPreview ? 0 : -1}
+                    onClick={() => {
+                      setUserPickedConvFormat(true);
+                      setConvFormat(defaultVideoFormat || "MP4");
+                    }}
+                    title={t.input.audioBackToVideoConvertTitle}
+                  >
+                    <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                    <span className="kino-option-label">{t.input.audioLabel}</span>
+                  </button>
+                ) : (
+                  <span className="kino-option-static is-audio">
+                    <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                    <span className="kino-option-label">{t.input.audioLabel}</span>
+                  </span>
+                )}
+
+                {convIsLosslessAudio ? (
+                  <span className="kino-option-static">
+                    <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                    <span className="kino-option-label">{t.input.losslessLabel}</span>
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="kino-option-trigger is-detected"
+                      disabled={isDisabled}
+                      tabIndex={showPreview ? 0 : -1}
+                      {...({ popovertarget: qualityPopId } as Record<string, string>)}
+                      title={t.input.audioBitrateTitle}
+                    >
+                      <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">{convAudioBitrate}</span>
+                    </button>
+                    <div
+                      id={qualityPopId}
+                      {...({ popover: "auto" } as Record<string, string>)}
+                      className="kino-popover"
+                    >
+                      <span className="kino-popover-group-label">
+                        {t.input.audioBitrateGroup}
+                      </span>
+                      {AUDIO_BITRATES.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          className={`kino-popover-option ${convAudioBitrate === b ? "is-selected" : ""}`}
+                          onClick={() => {
+                            setConvAudioBitrate(b);
+                            closePopover(qualityPopId);
+                          }}
+                        >
+                          <span>{b}</span>
+                          {convAudioBitrate === b && <UiIcon name="check" size={11} />}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              className={`kino-option-trigger ${convTargetIsAudio ? "is-audio" : "is-detected"}`}
+              disabled={isDisabled}
+              tabIndex={showPreview ? 0 : -1}
+              {...({ popovertarget: formatPopId } as Record<string, string>)}
+              title={t.input.targetFormatTitle}
+            >
+              <UiIcon
+                name={convTargetIsAudio ? "file-audio" : "file-video"}
+                size={12}
+                className="kino-option-icon"
+              />
+              <span className="kino-option-label">{convFormat}</span>
+            </button>
+            <div
+              id={formatPopId}
+              {...({ popover: "auto" } as Record<string, string>)}
+              className="kino-popover"
+            >
+              {hasAnyLocalVideo && (
+                <>
+                  <span className="kino-popover-group-label">{t.input.videoGroup}</span>
+                  {VIDEO_FORMATS.map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      className={`kino-popover-option ${convFormat === fmt ? "is-selected" : ""}`}
+                      onClick={() => handleSelectConvFormat(fmt)}
+                    >
+                      <span>{fmt}</span>
+                      {convFormat === fmt && <UiIcon name="check" size={11} />}
+                    </button>
+                  ))}
+                  <div className="kino-popover-divider" />
+                </>
+              )}
+              <span className="kino-popover-group-label">{t.input.audioGroup}</span>
+              {AUDIO_FORMATS.map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className={`kino-popover-option ${convFormat === fmt ? "is-selected" : ""}`}
+                  onClick={() => handleSelectConvFormat(fmt)}
+                >
+                  <span>{fmt}</span>
+                  {convFormat === fmt && <UiIcon name="check" size={11} />}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="kino-option-trigger"
+              disabled={isDisabled}
+              tabIndex={showPreview ? 0 : -1}
+              {...({ popovertarget: destPopId } as Record<string, string>)}
+              title={t.input.destTitle}
+            >
+              <UiIcon name="folder" size={12} className="kino-option-icon" />
+              <span className="kino-option-label">
+                {convSaveNextToSource ? t.input.destSource : t.input.destDownPlus}
+              </span>
+            </button>
+            <div
+              id={destPopId}
+              {...({ popover: "auto" } as Record<string, string>)}
+              className="kino-popover"
+            >
+              <span className="kino-popover-group-label">{t.input.destinationGroup}</span>
+              <button
+                type="button"
+                className={`kino-popover-option ${!convSaveNextToSource ? "is-selected" : ""}`}
+                onClick={() => {
+                  setConvSaveNextToSource(false);
+                  closePopover(destPopId);
+                }}
+              >
+                <span>{t.input.destDownPlus}</span>
+                {!convSaveNextToSource && <UiIcon name="check" size={11} />}
+              </button>
+              <button
+                type="button"
+                className={`kino-popover-option ${convSaveNextToSource ? "is-selected" : ""}`}
+                onClick={() => {
+                  setConvSaveNextToSource(true);
+                  closePopover(destPopId);
+                }}
+              >
+                <span>{t.input.destSource}</span>
+                {convSaveNextToSource && <UiIcon name="check" size={11} />}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {mode === "video" ? (
+              <>
+                <button
+                  type="button"
+                  className={`kino-option-trigger ${probed ? "is-detected" : ""}`}
+                  disabled={isDisabled}
+                  tabIndex={showPreview ? 0 : -1}
+                  {...({ popovertarget: qualityPopId } as Record<string, string>)}
+                  title={
+                    realQualities
+                      ? t.input.qualityTitleAvailable(realQualities.join(", "))
+                      : t.input.qualityTitleDefault
+                  }
+                >
+                  <UiIcon name="screen" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">{qualityLabel}</span>
+                </button>
+                <div
+                  id={qualityPopId}
+                  {...({ popover: "auto" } as Record<string, string>)}
+                  className="kino-popover"
+                >
+                  <span className="kino-popover-group-label">
+                    {t.input.videoQualityGroup}
+                  </span>
+                  {qualityChoices.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className={`kino-popover-option ${activeQuality === q ? "is-selected" : ""}`}
+                      onClick={() => handleSelectQuality(q)}
+                    >
+                      <span>{formatQualityLabel(q, lang)}</span>
+                      {activeQuality === q && <UiIcon name="check" size={11} />}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`kino-option-trigger ${probed ? "is-detected" : ""}`}
+                  disabled={isDisabled}
+                  tabIndex={showPreview ? 0 : -1}
+                  {...({ popovertarget: fpsPopId } as Record<string, string>)}
+                  title={
+                    realFpsForQuality
+                      ? t.input.fpsTitleAvailable(
+                          realFpsForQuality.map((v) => formatFpsLabel(v, lang)).join(", ")
+                        )
+                      : t.input.fpsTitleDefault
+                  }
+                >
+                  <UiIcon name="tachometer-fast" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">{fpsLabel}</span>
+                </button>
+                <div
+                  id={fpsPopId}
+                  {...({ popover: "auto" } as Record<string, string>)}
+                  className="kino-popover"
+                >
+                  <span className="kino-popover-group-label">
+                    {t.input.fpsGroup}
+                  </span>
+                  {fpsChoices.map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      className={`kino-popover-option ${activeFps === f ? "is-selected" : ""}`}
+                      onClick={() => handleSelectFps(f)}
+                    >
+                      <span>{formatFpsLabel(f, lang)}</span>
+                      {activeFps === f && <UiIcon name="check" size={11} />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="kino-option-trigger is-audio"
+                  disabled={isDisabled}
+                  tabIndex={showPreview ? 0 : -1}
+                  onClick={() => {
+                    onChangeMode("video");
+                    onChangeFormat("MP4");
+                  }}
+                  title={t.input.audioBackToVideoTitle}
+                >
+                  <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">{t.input.audioLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="kino-option-trigger"
+                  disabled={isDisabled}
+                  tabIndex={showPreview ? 0 : -1}
+                  {...({ popovertarget: qualityPopId } as Record<string, string>)}
+                  title={t.input.audioBitrateTitle}
+                >
+                  <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">
+                    {isLosslessAudio ? t.input.losslessLabel : audioBitrate}
+                  </span>
+                </button>
+                <div
+                  id={qualityPopId}
+                  {...({ popover: "auto" } as Record<string, string>)}
+                  className="kino-popover"
+                >
+                  <span className="kino-popover-group-label">
+                    {t.input.audioBitrateGroup}
+                  </span>
+                  {AUDIO_BITRATES.map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      className={`kino-popover-option ${audioBitrate === b ? "is-selected" : ""}`}
+                      onClick={() => {
+                        onChangeAudioBitrate(b);
+                        closePopover(qualityPopId);
+                      }}
+                    >
+                      <span>{b}</span>
+                      {audioBitrate === b && <UiIcon name="check" size={11} />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              className={`kino-option-trigger ${mode === "audio" ? "is-audio" : ""}`}
+              disabled={isDisabled}
+              tabIndex={showPreview ? 0 : -1}
+              {...({ popovertarget: formatPopId } as Record<string, string>)}
+              title={t.input.formatTitle}
+            >
+              <UiIcon
+                name={mode === "audio" ? "file-audio" : "file-video"}
+                size={12}
+                className="kino-option-icon"
+              />
+              <span className="kino-option-label">{format}</span>
+            </button>
+            <div
+              id={formatPopId}
+              {...({ popover: "auto" } as Record<string, string>)}
+              className="kino-popover"
+            >
+              <span className="kino-popover-group-label">{t.input.videoGroup}</span>
+              {VIDEO_FORMATS.map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className={`kino-popover-option ${format === fmt ? "is-selected" : ""}`}
+                  onClick={() => handleSelectFormat(fmt)}
+                >
+                  <span>{fmt}</span>
+                  {format === fmt && <UiIcon name="check" size={11} />}
+                </button>
+              ))}
+              <div className="kino-popover-divider" />
+              <span className="kino-popover-group-label">{t.input.audioGroup}</span>
+              {AUDIO_FORMATS.map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className={`kino-popover-option ${format === fmt ? "is-selected" : ""}`}
+                  onClick={() => handleSelectFormat(fmt)}
+                >
+                  <span>{fmt}</span>
+                  {format === fmt && <UiIcon name="check" size={11} />}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      <button
+        type="button"
+        className={`kino-icon-btn kino-send-btn ${hasReadySubmission ? "is-ready" : ""}`}
+        disabled={!hasReadySubmission}
+        tabIndex={showPreview && hasReadySubmission ? 0 : -1}
+        onClick={() => submitCurrent().catch(() => {})}
+        title={sendTitle}
+        aria-label={isLocalMode ? t.input.sendAriaConvert : t.input.sendAriaDownload}
+      >
+        <UiIcon name="arrow-small-right" size={22} className="kino-send-icon" />
+      </button>
+    </div>
+  );
 
   return (
     <div className="kino-input-stack">
@@ -1328,61 +1734,65 @@ export const InputBar = memo(function InputBar({
             onKeyDown={handlePreviewCardKeyDown}
           >
           {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
-            <div className="kino-preview-card" aria-live="polite">
-              <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
-                {singleLocalFile.thumbnail && !previewImgErr ? (
-                  <img
-                    src={singleLocalFile.thumbnail}
-                    alt=""
-                    className="kino-preview-thumb-img"
-                    onError={() => setPreviewImgErr(true)}
-                  />
-                ) : (
-                  <div className="kino-preview-thumb-fallback" aria-hidden="true">
-                    {singleLocalFile.sourceExt}
-                  </div>
-                )}
-              </div>
-
-              <div className="kino-preview-info">
-                <p className="kino-preview-title" title={singleLocalFile.fileName}>
-                  {singleLocalFile.title}
-                </p>
-                <div className="kino-preview-meta">
-                  <SourceBadge
-                    url={singleLocalFile.path}
-                    extractor="Convertisseur"
-                    showLabel
-                  />
-                  {singleLocalMeta.duration && (
-                    <span className="kino-preview-meta-item">
-                      <UiIcon name="clock" size={12} />
-                      <span>{singleLocalMeta.duration}</span>
-                    </span>
+            <div className="kino-preview-card has-footer" aria-live="polite">
+              <div className="kino-preview-main">
+                <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
+                  {singleLocalFile.thumbnail && !previewImgErr ? (
+                    <img
+                      src={singleLocalFile.thumbnail}
+                      alt=""
+                      className="kino-preview-thumb-img"
+                      onError={() => setPreviewImgErr(true)}
+                    />
+                  ) : (
+                    <div className="kino-preview-thumb-fallback" aria-hidden="true">
+                      {singleLocalFile.sourceExt}
+                    </div>
                   )}
-                  <span className="kino-preview-meta-text" title={singleLocalFile.path}>
-                    {singleLocalMeta.detail}
-                  </span>
+                </div>
+
+                <div className="kino-preview-info">
+                  <p className="kino-preview-title" title={singleLocalFile.fileName}>
+                    {singleLocalFile.title}
+                  </p>
+                  <div className="kino-preview-meta">
+                    <SourceBadge
+                      url={singleLocalFile.path}
+                      extractor="Convertisseur"
+                      showLabel
+                    />
+                    {singleLocalMeta.duration && (
+                      <span className="kino-preview-meta-item">
+                        <UiIcon name="clock" size={12} />
+                        <span>{singleLocalMeta.duration}</span>
+                      </span>
+                    )}
+                    <span className="kino-preview-meta-text" title={singleLocalFile.path}>
+                      {singleLocalMeta.detail}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="kino-preview-right">
+                  <button
+                    type="button"
+                    className="kino-preview-clear"
+                    tabIndex={showPreview ? 0 : -1}
+                    onClick={clearInputAndPreview}
+                    title={t.input.clearSelection}
+                    aria-label={t.input.removeFileAria}
+                  >
+                    <UiIcon name="cross-small" size={14} />
+                  </button>
                 </div>
               </div>
 
-              <div className="kino-preview-right">
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.clearSelection}
-                  aria-label={t.input.removeFileAria}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
+              {previewOptionsFooter}
             </div>
           )}
 
           {activePreviewKind === "local" && activeLocalPreviewList.length > 1 && (
-            <div className="kino-preview-card is-multi" aria-live="polite">
+            <div className="kino-preview-card is-multi has-footer" aria-live="polite">
               <div className="kino-preview-multi-head">
                 <div className="kino-preview-multi-title">
                   <SourceBadge
@@ -1444,6 +1854,8 @@ export const InputBar = memo(function InputBar({
                   );
                 })}
               </ul>
+
+              {previewOptionsFooter}
             </div>
           )}
 
@@ -1488,123 +1900,131 @@ export const InputBar = memo(function InputBar({
 
           {activePreviewKind === "local-skeleton" && (
             <div
-              className="kino-preview-card is-probing"
+              className="kino-preview-card has-footer is-probing"
               aria-live="polite"
               aria-busy="true"
               aria-label={t.input.probeProgressAria}
             >
-              <div className="kino-preview-thumb is-landscape">
-                <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-              </div>
+              <div className="kino-preview-main">
+                <div className="kino-preview-thumb is-landscape">
+                  <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                </div>
 
-              <div className="kino-preview-info">
-                <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                <div className="kino-preview-meta">
-                  <SourceBadge url="local" extractor="Convertisseur" showLabel />
-                  <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                  <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                <div className="kino-preview-info">
+                  <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                  <div className="kino-preview-meta">
+                    <SourceBadge url="local" extractor="Convertisseur" showLabel />
+                    <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                    <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                  </div>
                 </div>
               </div>
+
+              {previewOptionsFooter}
             </div>
           )}
 
           {activePreviewKind === "url" && activeUrlPreview && (
             <div
-              className={`kino-preview-card ${activeUrlPreview.probing ? "is-probing" : ""}`}
+              className={`kino-preview-card has-footer ${activeUrlPreview.probing ? "is-probing" : ""}`}
               aria-live="polite"
               aria-busy={activeUrlPreview.probing || undefined}
             >
-              <div className={`kino-preview-thumb ${previewThumbVariant}`}>
-                {activeUrlPreview.thumbnail && !previewImgErr ? (
-                  <>
-                    {!previewImgLoaded && (
-                      <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                    )}
-                    <img
-                      src={activeUrlPreview.thumbnail}
-                      alt=""
-                      className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
-                      onLoad={() => setPreviewImgLoaded(true)}
-                      onError={() => setPreviewImgErr(true)}
-                    />
-                  </>
-                ) : activeUrlPreview.probing ? (
-                  <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                ) : (
-                  <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
-                    {activeUrlPreview.extractor || t.input.mediaFallback}
-                  </div>
-                )}
-              </div>
-
-              <div className="kino-preview-info">
-                {activeUrlPreview.title ? (
-                  <p
-                    className="kino-preview-title kino-field-reveal"
-                    title={activeUrlPreview.title}
-                  >
-                    {activeUrlPreview.title}
-                  </p>
-                ) : (
-                  <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                )}
-
-                <div className="kino-preview-meta">
-                  <SourceBadge
-                    url={activeUrlPreview.url}
-                    extractor={activeUrlPreview.extractor}
-                    referer={activeUrlPreview.referer}
-                    showLabel
-                  />
-
-                  {previewDuration ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="clock" size={12} />
-                      <span>{previewDuration}</span>
-                    </span>
+              <div className="kino-preview-main">
+                <div className={`kino-preview-thumb ${previewThumbVariant}`}>
+                  {activeUrlPreview.thumbnail && !previewImgErr ? (
+                    <>
+                      {!previewImgLoaded && (
+                        <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                      )}
+                      <img
+                        src={activeUrlPreview.thumbnail}
+                        alt=""
+                        className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
+                        onLoad={() => setPreviewImgLoaded(true)}
+                        onError={() => setPreviewImgErr(true)}
+                      />
+                    </>
                   ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                  ) : null}
+                    <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                  ) : (
+                    <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
+                      {activeUrlPreview.extractor || t.input.mediaFallback}
+                    </div>
+                  )}
+                </div>
 
-                  {previewSizeLabel ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="disk" size={11} />
-                      <span>{previewSizeLabel}</span>
-                    </span>
-                  ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                  ) : null}
-
-                  {activeUrlPreview.uploader ? (
-                    <span
-                      className="kino-preview-meta-text kino-field-reveal"
-                      title={activeUrlPreview.uploader}
+                <div className="kino-preview-info">
+                  {activeUrlPreview.title ? (
+                    <p
+                      className="kino-preview-title kino-field-reveal"
+                      title={activeUrlPreview.title}
                     >
-                      {activeUrlPreview.uploader}
-                    </span>
-                  ) : activeUrlPreview.releaseYear ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="calendar" size={12} />
-                      <span>{activeUrlPreview.releaseYear}</span>
-                    </span>
-                  ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
-                  ) : null}
+                      {activeUrlPreview.title}
+                    </p>
+                  ) : (
+                    <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                  )}
+
+                  <div className="kino-preview-meta">
+                    <SourceBadge
+                      url={activeUrlPreview.url}
+                      extractor={activeUrlPreview.extractor}
+                      referer={activeUrlPreview.referer}
+                      showLabel
+                    />
+
+                    {previewDuration ? (
+                      <span className="kino-preview-meta-item kino-field-reveal">
+                        <UiIcon name="clock" size={12} />
+                        <span>{previewDuration}</span>
+                      </span>
+                    ) : activeUrlPreview.probing ? (
+                      <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                    ) : null}
+
+                    {previewSizeLabel ? (
+                      <span className="kino-preview-meta-item kino-field-reveal">
+                        <UiIcon name="disk" size={11} />
+                        <span>{previewSizeLabel}</span>
+                      </span>
+                    ) : activeUrlPreview.probing ? (
+                      <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                    ) : null}
+
+                    {activeUrlPreview.uploader ? (
+                      <span
+                        className="kino-preview-meta-text kino-field-reveal"
+                        title={activeUrlPreview.uploader}
+                      >
+                        {activeUrlPreview.uploader}
+                      </span>
+                    ) : activeUrlPreview.releaseYear ? (
+                      <span className="kino-preview-meta-item kino-field-reveal">
+                        <UiIcon name="calendar" size={12} />
+                        <span>{activeUrlPreview.releaseYear}</span>
+                      </span>
+                    ) : activeUrlPreview.probing ? (
+                      <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="kino-preview-right">
+                  <button
+                    type="button"
+                    className="kino-preview-clear"
+                    tabIndex={showPreview ? 0 : -1}
+                    onClick={clearInputAndPreview}
+                    title={t.input.clearSelection}
+                    aria-label={t.input.clearLinkAria}
+                  >
+                    <UiIcon name="cross-small" size={14} />
+                  </button>
                 </div>
               </div>
 
-              <div className="kino-preview-right">
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.clearSelection}
-                  aria-label={t.input.clearLinkAria}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
+              {previewOptionsFooter}
             </div>
           )}
           </div>
@@ -1657,398 +2077,6 @@ export const InputBar = memo(function InputBar({
               autoComplete="off"
               spellCheck={false}
             />
-          </div>
-
-          <button
-            type="submit"
-            className={`kino-icon-btn kino-send-btn ${hasReadySubmission ? "is-ready" : ""}`}
-            disabled={!hasReadySubmission}
-            title={sendTitle}
-            aria-label={isLocalMode ? t.input.sendAriaConvert : t.input.sendAriaDownload}
-          >
-            <UiIcon name="arrow-small-right" size={22} className="kino-send-icon" />
-          </button>
-        </div>
-
-        <div className="kino-input-options">
-          <div className="kino-option-pills">
-            {isLocalMode ? (
-              <>
-                {!convTargetIsAudio && hasAnyLocalVideo ? (
-                  <>
-                    <button
-                      type="button"
-                      className="kino-option-trigger is-detected"
-                      disabled={isDisabled}
-                      {...({ popovertarget: qualityPopId } as Record<string, string>)}
-                      title={t.input.resolutionTitle}
-                    >
-                      <UiIcon name="screen" size={12} className="kino-option-icon" />
-                      <span className="kino-option-label">
-                        {convVideoQuality === "Originale"
-                          ? t.input.originalLabel
-                          : convVideoQuality}
-                      </span>
-                    </button>
-                    <div
-                      id={qualityPopId}
-                      {...({ popover: "auto" } as Record<string, string>)}
-                      className="kino-popover"
-                    >
-                      <span className="kino-popover-group-label">{t.input.resolutionGroup}</span>
-                      {CONVERTER_VIDEO_QUALITIES.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          className={`kino-popover-option ${convVideoQuality === q ? "is-selected" : ""}`}
-                          onClick={() => {
-                            setConvVideoQuality(q);
-                            closePopover(qualityPopId);
-                          }}
-                        >
-                          <span>{formatConvQualityLabel(q, t)}</span>
-                          {convVideoQuality === q && <UiIcon name="check" size={11} />}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    {hasAnyLocalVideo ? (
-                      <button
-                        type="button"
-                        className="kino-option-trigger is-audio"
-                        disabled={isDisabled}
-                        onClick={() => {
-                          setUserPickedConvFormat(true);
-                          setConvFormat(defaultVideoFormat || "MP4");
-                        }}
-                        title={t.input.audioBackToVideoConvertTitle}
-                      >
-                        <UiIcon name="music-alt" size={12} className="kino-option-icon" />
-                        <span className="kino-option-label">{t.input.audioLabel}</span>
-                      </button>
-                    ) : (
-                      <span className="kino-option-static is-audio">
-                        <UiIcon name="music-alt" size={12} className="kino-option-icon" />
-                        <span className="kino-option-label">{t.input.audioLabel}</span>
-                      </span>
-                    )}
-
-                    {convIsLosslessAudio ? (
-                      <span className="kino-option-static">
-                        <UiIcon name="waveform" size={12} className="kino-option-icon" />
-                        <span className="kino-option-label">{t.input.losslessLabel}</span>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="kino-option-trigger is-detected"
-                          disabled={isDisabled}
-                          {...({ popovertarget: qualityPopId } as Record<string, string>)}
-                          title={t.input.audioBitrateTitle}
-                        >
-                          <UiIcon name="waveform" size={12} className="kino-option-icon" />
-                          <span className="kino-option-label">{convAudioBitrate}</span>
-                        </button>
-                        <div
-                          id={qualityPopId}
-                          {...({ popover: "auto" } as Record<string, string>)}
-                          className="kino-popover"
-                        >
-                          <span className="kino-popover-group-label">
-                            {t.input.audioBitrateGroup}
-                          </span>
-                          {AUDIO_BITRATES.map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              className={`kino-popover-option ${convAudioBitrate === b ? "is-selected" : ""}`}
-                              onClick={() => {
-                                setConvAudioBitrate(b);
-                                closePopover(qualityPopId);
-                              }}
-                            >
-                              <span>{b}</span>
-                              {convAudioBitrate === b && <UiIcon name="check" size={11} />}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  className={`kino-option-trigger ${convTargetIsAudio ? "is-audio" : "is-detected"}`}
-                  disabled={isDisabled}
-                  {...({ popovertarget: formatPopId } as Record<string, string>)}
-                  title={t.input.targetFormatTitle}
-                >
-                  <UiIcon
-                    name={convTargetIsAudio ? "file-audio" : "file-video"}
-                    size={12}
-                    className="kino-option-icon"
-                  />
-                  <span className="kino-option-label">{convFormat}</span>
-                </button>
-                <div
-                  id={formatPopId}
-                  {...({ popover: "auto" } as Record<string, string>)}
-                  className="kino-popover"
-                >
-                  {hasAnyLocalVideo && (
-                    <>
-                      <span className="kino-popover-group-label">{t.input.videoGroup}</span>
-                      {VIDEO_FORMATS.map((fmt) => (
-                        <button
-                          key={fmt}
-                          type="button"
-                          className={`kino-popover-option ${convFormat === fmt ? "is-selected" : ""}`}
-                          onClick={() => handleSelectConvFormat(fmt)}
-                        >
-                          <span>{fmt}</span>
-                          {convFormat === fmt && <UiIcon name="check" size={11} />}
-                        </button>
-                      ))}
-                      <div className="kino-popover-divider" />
-                    </>
-                  )}
-                  <span className="kino-popover-group-label">{t.input.audioGroup}</span>
-                  {AUDIO_FORMATS.map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className={`kino-popover-option ${convFormat === fmt ? "is-selected" : ""}`}
-                      onClick={() => handleSelectConvFormat(fmt)}
-                    >
-                      <span>{fmt}</span>
-                      {convFormat === fmt && <UiIcon name="check" size={11} />}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  className="kino-option-trigger"
-                  disabled={isDisabled}
-                  {...({ popovertarget: destPopId } as Record<string, string>)}
-                  title={t.input.destTitle}
-                >
-                  <UiIcon name="folder" size={12} className="kino-option-icon" />
-                  <span className="kino-option-label">
-                    {convSaveNextToSource ? t.input.destSource : t.input.destDownPlus}
-                  </span>
-                </button>
-                <div
-                  id={destPopId}
-                  {...({ popover: "auto" } as Record<string, string>)}
-                  className="kino-popover"
-                >
-                  <span className="kino-popover-group-label">{t.input.destinationGroup}</span>
-                  <button
-                    type="button"
-                    className={`kino-popover-option ${!convSaveNextToSource ? "is-selected" : ""}`}
-                    onClick={() => {
-                      setConvSaveNextToSource(false);
-                      closePopover(destPopId);
-                    }}
-                  >
-                    <span>{t.input.destDownPlus}</span>
-                    {!convSaveNextToSource && <UiIcon name="check" size={11} />}
-                  </button>
-                  <button
-                    type="button"
-                    className={`kino-popover-option ${convSaveNextToSource ? "is-selected" : ""}`}
-                    onClick={() => {
-                      setConvSaveNextToSource(true);
-                      closePopover(destPopId);
-                    }}
-                  >
-                    <span>{t.input.destSource}</span>
-                    {convSaveNextToSource && <UiIcon name="check" size={11} />}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                {mode === "video" ? (
-                  <>
-                    <button
-                      type="button"
-                      className={`kino-option-trigger ${probed ? "is-detected" : ""}`}
-                      disabled={isDisabled}
-                      {...({ popovertarget: qualityPopId } as Record<string, string>)}
-                      title={
-                        realQualities
-                          ? t.input.qualityTitleAvailable(realQualities.join(", "))
-                          : t.input.qualityTitleDefault
-                      }
-                    >
-                      <UiIcon name="screen" size={12} className="kino-option-icon" />
-                      <span className="kino-option-label">{qualityLabel}</span>
-                    </button>
-                    <div
-                      id={qualityPopId}
-                      {...({ popover: "auto" } as Record<string, string>)}
-                      className="kino-popover"
-                    >
-                      <span className="kino-popover-group-label">
-                        {t.input.videoQualityGroup}
-                      </span>
-                      {qualityChoices.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          className={`kino-popover-option ${activeQuality === q ? "is-selected" : ""}`}
-                          onClick={() => handleSelectQuality(q)}
-                        >
-                          <span>{formatQualityLabel(q, lang)}</span>
-                          {activeQuality === q && <UiIcon name="check" size={11} />}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      className={`kino-option-trigger ${probed ? "is-detected" : ""}`}
-                      disabled={isDisabled}
-                      {...({ popovertarget: fpsPopId } as Record<string, string>)}
-                      title={
-                        realFpsForQuality
-                          ? t.input.fpsTitleAvailable(
-                              realFpsForQuality.map((v) => formatFpsLabel(v, lang)).join(", ")
-                            )
-                          : t.input.fpsTitleDefault
-                      }
-                    >
-                      <UiIcon name="tachometer-fast" size={12} className="kino-option-icon" />
-                      <span className="kino-option-label">{fpsLabel}</span>
-                    </button>
-                    <div
-                      id={fpsPopId}
-                      {...({ popover: "auto" } as Record<string, string>)}
-                      className="kino-popover"
-                    >
-                      <span className="kino-popover-group-label">
-                        {t.input.fpsGroup}
-                      </span>
-                      {fpsChoices.map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          className={`kino-popover-option ${activeFps === f ? "is-selected" : ""}`}
-                          onClick={() => handleSelectFps(f)}
-                        >
-                          <span>{formatFpsLabel(f, lang)}</span>
-                          {activeFps === f && <UiIcon name="check" size={11} />}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="kino-option-trigger is-audio"
-                      disabled={isDisabled}
-                      onClick={() => {
-                        onChangeMode("video");
-                        onChangeFormat("MP4");
-                      }}
-                      title={t.input.audioBackToVideoTitle}
-                    >
-                      <UiIcon name="music-alt" size={12} className="kino-option-icon" />
-                      <span className="kino-option-label">{t.input.audioLabel}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="kino-option-trigger"
-                      disabled={isDisabled}
-                      {...({ popovertarget: qualityPopId } as Record<string, string>)}
-                      title={t.input.audioBitrateTitle}
-                    >
-                      <UiIcon name="waveform" size={12} className="kino-option-icon" />
-                      <span className="kino-option-label">
-                        {isLosslessAudio ? t.input.losslessLabel : audioBitrate}
-                      </span>
-                    </button>
-                    <div
-                      id={qualityPopId}
-                      {...({ popover: "auto" } as Record<string, string>)}
-                      className="kino-popover"
-                    >
-                      <span className="kino-popover-group-label">
-                        {t.input.audioBitrateGroup}
-                      </span>
-                      {AUDIO_BITRATES.map((b) => (
-                        <button
-                          key={b}
-                          type="button"
-                          className={`kino-popover-option ${audioBitrate === b ? "is-selected" : ""}`}
-                          onClick={() => {
-                            onChangeAudioBitrate(b);
-                            closePopover(qualityPopId);
-                          }}
-                        >
-                          <span>{b}</span>
-                          {audioBitrate === b && <UiIcon name="check" size={11} />}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  className={`kino-option-trigger ${mode === "audio" ? "is-audio" : ""}`}
-                  disabled={isDisabled}
-                  {...({ popovertarget: formatPopId } as Record<string, string>)}
-                  title={t.input.formatTitle}
-                >
-                  <UiIcon
-                    name={mode === "audio" ? "file-audio" : "file-video"}
-                    size={12}
-                    className="kino-option-icon"
-                  />
-                  <span className="kino-option-label">{format}</span>
-                </button>
-                <div
-                  id={formatPopId}
-                  {...({ popover: "auto" } as Record<string, string>)}
-                  className="kino-popover"
-                >
-                  <span className="kino-popover-group-label">{t.input.videoGroup}</span>
-                  {VIDEO_FORMATS.map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className={`kino-popover-option ${format === fmt ? "is-selected" : ""}`}
-                      onClick={() => handleSelectFormat(fmt)}
-                    >
-                      <span>{fmt}</span>
-                      {format === fmt && <UiIcon name="check" size={11} />}
-                    </button>
-                  ))}
-                  <div className="kino-popover-divider" />
-                  <span className="kino-popover-group-label">{t.input.audioGroup}</span>
-                  {AUDIO_FORMATS.map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className={`kino-popover-option ${format === fmt ? "is-selected" : ""}`}
-                      onClick={() => handleSelectFormat(fmt)}
-                    >
-                      <span>{fmt}</span>
-                      {format === fmt && <UiIcon name="check" size={11} />}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
           </div>
         </div>
       </form>

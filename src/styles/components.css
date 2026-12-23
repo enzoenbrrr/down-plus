@@ -829,12 +829,12 @@
      (and contracts symmetrically back into a centered droplet on close). */
   .kino-preview-blob {
     inline-size: 100%;
-    min-block-size: 56px;
-    max-block-size: 56px;
+    min-block-size: 40px;
+    max-block-size: 40px;
     border-radius: var(--radius-lg);
     transform-origin: center bottom;
     translate: 0 10px;
-    scale: 0.14 0.56;
+    scale: 0.14 0.6;
     transform: translate3d(0, 0, 0) scale(1);
     transition:
       scale 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0s,
@@ -845,7 +845,7 @@
 
   .kino-preview-blob.is-open {
     min-block-size: 0;
-    max-block-size: 260px;
+    max-block-size: 360px;
     border-radius: var(--radius-lg);
     translate: 0 0;
     scale: 1 1;
@@ -865,12 +865,12 @@
     background-color: rgb(255 255 255 / 0.035);
   }
 
-  .kino-preview-blob.is-open.is-clickable:active:not(:has(button:active)) {
+  .kino-preview-blob.is-open.is-clickable:active:not(:has(button:active, .kino-popover:active, .kino-preview-footer:active)) {
     transform: translate3d(0, 1.5px, 0) scale(0.982);
     transition-duration: 0.6s, 0.6s, 0.62s, 0.08s;
   }
 
-  .kino-preview-blob.is-open.is-clickable:active:not(:has(button:active)) .kino-preview-card {
+  .kino-preview-blob.is-open.is-clickable:active:not(:has(button:active, .kino-popover:active, .kino-preview-footer:active)) .kino-preview-card {
     background-color: rgb(255 255 255 / 0.055);
   }
 
@@ -897,6 +897,37 @@
     transition:
       opacity 0.24s ease-in-out 0s,
       background-color var(--dur-med) var(--ease-smooth);
+  }
+
+  .kino-preview-card.has-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 11px;
+    padding: 13px 15px 10px;
+  }
+
+  .kino-preview-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .kino-preview-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding-block-start: 8px;
+    border-block-start: 1px solid rgb(255 255 255 / 0.065);
+    cursor: default;
+  }
+
+  .kino-preview-footer .kino-send-btn {
+    margin-inline-end: -2px;
   }
 
   .kino-preview-blob.is-open .kino-preview-card {
@@ -1329,13 +1360,12 @@
     overflow: hidden;
     inline-size: 100%;
     box-sizing: border-box;
-    padding: 18px 20px 14px;
+    padding: 14px 18px;
     border-radius: var(--radius-lg);
     background-color: transparent;
     border: 1px solid transparent;
     display: flex;
     flex-direction: column;
-    gap: 18px;
     transition: transform var(--dur-med) var(--ease-smooth);
   }
 
@@ -1831,6 +1861,10 @@
       var(--shadow-popover),
       inset 0 1px 0 rgb(255 255 255 / 0.04);
     min-inline-size: 148px;
+    max-block-size: min(260px, 42dvh);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.16) transparent;
     opacity: 0;
     transition-property: opacity, transform, display, overlay;
     transition-duration: var(--dur-med);
@@ -1840,7 +1874,7 @@
 
   @media (prefers-reduced-motion: no-preference) {
     .kino-popover {
-      transform: translate3d(0, 8px, 0) scale(0.96);
+      transform: translate3d(0, -6px, 0) scale(0.96);
     }
   }
 
@@ -1858,16 +1892,16 @@
   @starting-style {
     .kino-popover:where(:popover-open, .\:popover-open) {
       opacity: 0;
-      transform: translate3d(0, 8px, 0) scale(0.96);
+      transform: translate3d(0, -6px, 0) scale(0.96);
     }
   }
 
-  @supports (position-area: block-start) {
+  @supports (position-area: block-end) {
     .kino-popover {
       inset: auto;
       margin: 0;
       margin-block: 8px;
-      position-area: block-start span-inline-end;
+      position-area: block-end span-inline-end;
       position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
     }
   }
