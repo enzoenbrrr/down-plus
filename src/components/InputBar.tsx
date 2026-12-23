@@ -8,6 +8,7 @@ import {
   useState,
   type ClipboardEvent,
   type FormEvent,
+  type KeyboardEvent,
   type MouseEvent,
 } from "react";
 import { getInitialLanguage, useI18n } from "../i18n";
@@ -1094,9 +1095,7 @@ export const InputBar = memo(function InputBar({
     closePopover(formatPopId);
   }
 
-  async function handleFormSubmit(e: FormEvent) {
-    e.preventDefault();
-
+  async function submitCurrent() {
     // Branch 1: Local file(s) conversion submission
     if (isLocalMode) {
       if (!hasReadyLocalFiles) return;
@@ -1189,6 +1188,11 @@ export const InputBar = memo(function InputBar({
     }
   }
 
+  async function handleFormSubmit(e: FormEvent) {
+    e.preventDefault();
+    await submitCurrent();
+  }
+
   const qualityLabel =
     activeQuality === "Max" ? t.input.maxLabel : formatQualityLabel(activeQuality, lang);
 
@@ -1278,6 +1282,26 @@ export const InputBar = memo(function InputBar({
     ? "rgb(32 25 16 / 0.56)"
     : "rgb(20 20 20 / 0.39)";
 
+  const canClickPreviewToSubmit =
+    showPreview &&
+    hasReadySubmission &&
+    (activePreviewKind === "url" || activePreviewKind === "local");
+
+  function handlePreviewCardClick(e: MouseEvent<HTMLDivElement>) {
+    if (!canClickPreviewToSubmit) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    submitCurrent().catch(() => {});
+  }
+
+  function handlePreviewCardKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (!canClickPreviewToSubmit) return;
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      submitCurrent().catch(() => {});
+    }
+  }
+
   return (
     <div className="kino-input-stack">
       <LiquidGlassGroup
@@ -1294,7 +1318,15 @@ export const InputBar = memo(function InputBar({
       >
         <div className="kino-preview-slot-inner">
           <Liquid.Item observe radius={16}>
-          <div className={`kino-preview-blob ${showPreview ? "is-open" : ""}`}>
+          <div
+            className={`kino-preview-blob ${showPreview ? "is-open" : ""} ${canClickPreviewToSubmit ? "is-clickable" : ""}`}
+            role={canClickPreviewToSubmit ? "button" : undefined}
+            tabIndex={canClickPreviewToSubmit ? 0 : undefined}
+            title={canClickPreviewToSubmit ? sendTitle : undefined}
+            aria-label={canClickPreviewToSubmit ? sendTitle : undefined}
+            onClick={handlePreviewCardClick}
+            onKeyDown={handlePreviewCardKeyDown}
+          >
           {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
             <div className="kino-preview-card" aria-live="polite">
               <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
