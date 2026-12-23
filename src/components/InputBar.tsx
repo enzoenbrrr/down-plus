@@ -1282,7 +1282,7 @@ export const InputBar = memo(function InputBar({
     <div className="kino-input-stack">
       <LiquidGlassGroup
         blur={8.5}
-        contrast={26}
+        contrast={27}
         glassFill={gooGlassFill}
         borderColor={gooBorderColor}
       >
@@ -1292,7 +1292,7 @@ export const InputBar = memo(function InputBar({
         {...(!showPreview ? ({ inert: "" } as Record<string, string>) : {})}
       >
         <div className="kino-preview-slot-inner">
-          <Liquid.Item observe radius={16}>
+          <Liquid.Item observe>
           <div className={`kino-preview-blob ${showPreview ? "is-open" : ""}`}>
           {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
             <div className="kino-preview-card" aria-live="polite">
