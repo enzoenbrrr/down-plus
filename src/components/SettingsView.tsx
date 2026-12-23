@@ -272,6 +272,26 @@ export function SettingsView({
             </div>
           </div>
 
+          {/* 2. Accessibilité */}
+          <div className="settings-card">
+            <div className="settings-card-header">
+              <div>
+                <h2 className="settings-card-title">{t.settings.accessibilityTitle}</h2>
+                <p className="settings-card-desc">{t.settings.accessibilityDesc}</p>
+              </div>
+              <label className="kino-switch" title={t.settings.reducedAnimationsAria}>
+                <input
+                  type="checkbox"
+                  checked={settings.reducedAnimations}
+                  onChange={(e) =>
+                    patchSettings({ reducedAnimations: e.target.checked })
+                  }
+                  aria-label={t.settings.reducedAnimationsAria}
+                />
+              </label>
+            </div>
+          </div>
+
           {/* 2. Dossier de sortie */}
           <div className="settings-card">
             <div className="settings-card-header">

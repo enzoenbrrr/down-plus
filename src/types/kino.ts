@@ -70,6 +70,7 @@ export function isAudioFormat(format: string): format is AudioFormat {
 
 export interface AppSettings {
   language: AppLanguage;
+  reducedAnimations: boolean;
   outputDir: string;
   defaultVideoFormat: string;
   defaultAudioFormat: string;

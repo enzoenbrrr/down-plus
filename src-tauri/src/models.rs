@@ -10,6 +10,8 @@ fn default_language() -> String {
 pub struct AppSettings {
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
+    pub reduced_animations: bool,
     pub output_dir: String,
     pub default_video_format: String,
     pub default_audio_format: String,

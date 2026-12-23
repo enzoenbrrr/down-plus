@@ -58,6 +58,7 @@ import {
 
 const FALLBACK_SETTINGS: AppSettings = {
   language: getInitialLanguage(),
+  reducedAnimations: false,
   outputDir: "",
   defaultVideoFormat: "MP4",
   defaultAudioFormat: "MP3",
@@ -1006,6 +1007,7 @@ export function App() {
           <HomeView
             key="view-home"
             downloads={sessionDownloads}
+            reducedAnimations={settings.reducedAnimations}
             mode={mode}
             quality={quality}
             fps={fps}

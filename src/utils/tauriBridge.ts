@@ -23,6 +23,7 @@ export function isTauriRuntime(): boolean {
 
 const DEFAULT_BROWSER_SETTINGS: AppSettings = {
   language: getInitialLanguage(),
+  reducedAnimations: false,
   outputDir: "C:\\Users\\enzo1\\Downloads",
   defaultVideoFormat: "MP4",
   defaultAudioFormat: "MP3",

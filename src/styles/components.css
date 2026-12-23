@@ -40,9 +40,9 @@
      App Shell & Sidebar (Figma Desktop 1280x720)
      ========================================================================== */
   .kino-shell {
-    --content-pad-start: 244px;
-    --content-pad-end: 44px;
-    --floating-center: calc(50% + 100px);
+    --content-pad-start: calc(var(--sidebar-left) + var(--sidebar-width) + var(--sidebar-left));
+    --content-pad-end: var(--sidebar-left);
+    --floating-center: calc(50% + 114px);
 
     position: relative;
     inline-size: 100%;
@@ -53,8 +53,8 @@
   }
 
   .kino-shell.is-sidebar-collapsed {
-    --content-pad-start: 92px;
-    --content-pad-end: 92px;
+    --content-pad-start: calc(var(--sidebar-left) + var(--sidebar-collapsed-width) + var(--sidebar-left));
+    --content-pad-end: calc(var(--sidebar-left) + var(--sidebar-collapsed-width) + var(--sidebar-left));
     --floating-center: 50%;
   }
 
@@ -493,9 +493,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding-inline: 24px;
+    padding-inline-start: var(--content-pad-start);
+    padding-inline-end: var(--content-pad-end);
     box-sizing: border-box;
     overflow: hidden;
+    transition:
+      padding-inline-start var(--dur-slow) var(--ease-soft),
+      padding-inline-end var(--dur-slow) var(--ease-soft);
   }
 
   .home-backdrop {
@@ -530,6 +534,7 @@
   .hero-center {
     position: relative;
     z-index: 2;
+    inline-size: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -675,7 +680,7 @@
      Input Stack & Preloaded Media Preview Card Above Input
      ========================================================================== */
   .kino-input-stack {
-    inline-size: min(var(--input-width), calc(100vw - var(--content-pad-start) - 36px));
+    inline-size: min(var(--input-width), calc(100vw - var(--content-pad-start) - var(--content-pad-end)));
     min-inline-size: 320px;
     display: flex;
     flex-direction: column;
@@ -1777,17 +1782,17 @@
   .downloads-column {
     inline-size: min(var(--content-width), 100%);
     margin-inline: auto;
-    padding-block-start: 77px;
+    padding-block-start: var(--sidebar-top);
     padding-block-end: 230px;
     display: flex;
     flex-direction: column;
-    gap: 68px;
+    gap: 56px;
   }
 
   .downloads-section {
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: 28px;
     inline-size: 100%;
   }
 
@@ -1796,13 +1801,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    min-block-size: 44px;
   }
 
   .downloads-section-title {
     font-family: var(--font-ui);
     font-size: 24px;
     font-weight: 600;
-    line-height: normal;
+    line-height: 44px;
     color: var(--kino-text);
   }
 
@@ -1835,11 +1841,11 @@
     position: fixed;
     inset-block-start: 0;
     inset-inline: 0;
-    block-size: 72px;
+    block-size: 38px;
     background: linear-gradient(
       to bottom,
       var(--kino-bg-fade) 0%,
-      rgb(12 12 11 / 0.84) 36%,
+      rgb(12 12 11 / 0.72) 38%,
       rgb(12 12 11 / 0) 100%
     );
     pointer-events: none;
@@ -2450,11 +2456,11 @@
   .panel-column {
     inline-size: min(var(--content-width), 100%);
     margin-inline: auto;
-    padding-block-start: 68px;
+    padding-block-start: var(--sidebar-top);
     padding-block-end: 96px;
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: 28px;
   }
 
   .history-filters {
@@ -2508,25 +2514,32 @@
 
   .panel-header {
     display: flex;
-    align-items: flex-end;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
+    min-block-size: 44px;
+  }
+
+  .panel-header > .kino-btn {
+    margin-block-start: 4px;
   }
 
   .panel-title {
     font-family: var(--font-ui);
     font-size: 24px;
     font-weight: 600;
+    line-height: 44px;
     color: var(--kino-text);
   }
 
   .panel-subtitle {
-    margin-block-start: 6px;
+    margin-block-start: 2px;
     font-size: 13px;
     color: var(--kino-text-muted);
   }
 
   .panel-saved-pill {
+    margin-block-start: 8px;
     font-size: 12px;
     font-weight: 600;
     color: var(--kino-accent);
@@ -3407,16 +3420,10 @@
   }
 
   @media (max-width: 1080px) {
-    .kino-shell:not(.is-sidebar-collapsed) {
-      --content-pad-start: 232px;
-      --content-pad-end: 24px;
-      --floating-center: calc(50% + 104px);
-    }
-
     .kino-shell.is-sidebar-collapsed {
-      --content-pad-start: 80px;
-      --content-pad-end: 80px;
-      --floating-center: 50%;
+      --content-pad-start: calc(var(--sidebar-left) + var(--sidebar-collapsed-width) + var(--sidebar-left));
+      --content-pad-end: var(--sidebar-left);
+      --floating-center: calc(50% + 34px);
     }
 
     .settings-grid-2 {

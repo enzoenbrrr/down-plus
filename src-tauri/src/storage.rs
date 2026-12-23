@@ -94,6 +94,7 @@ pub fn default_settings() -> AppSettings {
     let cpus = detect_cpu_threads();
     AppSettings {
         language: "fr".to_string(),
+        reduced_animations: false,
         output_dir: default_downloads_dir(),
         default_video_format: "MP4".to_string(),
         default_audio_format: "MP3".to_string(),

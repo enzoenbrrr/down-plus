@@ -93,7 +93,13 @@ function createOrbSprite(
   return off;
 }
 
-export const HomeBackdrop = memo(function HomeBackdrop() {
+interface HomeBackdropProps {
+  reducedAnimations?: boolean;
+}
+
+export const HomeBackdrop = memo(function HomeBackdrop({
+  reducedAnimations = false,
+}: HomeBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -102,9 +108,11 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const staticMode =
+      reducedAnimations ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const params = new URLSearchParams(window.location.search);
-    const demoHover = params.get("hover") === "1";
+    const demoHover = !staticMode && params.get("hover") === "1";
 
     // Pre-baked radial sprites (created once per mount)
     const orbSprites = ORBS.map((orb) => {
@@ -127,7 +135,7 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
     let height = 0;
     let dpr = 1;
     let rafId = 0;
-    let hidden = document.hidden;
+    let paused = document.hidden;
     let lastTime = 0;
 
     // Precomputed visible dot lattice typed arrays (rebuilt only on resize)
@@ -215,8 +223,8 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
       const rect = canvas!.getBoundingClientRect();
       width = Math.max(1, Math.floor(rect.width || window.innerWidth));
       height = Math.max(1, Math.floor(rect.height || window.innerHeight));
-      // Soft ambient canvas looks identical at 1.5x max DPR while cutting HiDPI GPU fill by ~44%
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // Static mode uses 1x DPR to minimize GPU/RAM footprint; animated caps at 1.25x
+      dpr = staticMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
       canvas!.width = Math.floor(width * dpr);
       canvas!.height = Math.floor(height * dpr);
       ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -228,6 +236,10 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
         pointer.y = height * 0.44;
         pointer.targetX = pointer.x;
         pointer.targetY = pointer.y;
+      }
+
+      if (staticMode || paused) {
+        drawFrame(1200);
       }
     }
 
@@ -241,12 +253,30 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
       pointer.targetStrength = 0;
     }
 
-    function onVisibilityChange() {
-      hidden = document.hidden;
-      if (!hidden && !reducedMotion && !rafId) {
+    function setPaused(nextPaused: boolean) {
+      paused = nextPaused;
+      if (paused) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!staticMode && !rafId) {
         lastTime = 0;
         rafId = window.requestAnimationFrame(render);
       }
+    }
+
+    function onVisibilityChange() {
+      setPaused(document.hidden);
+    }
+
+    function onWindowBlur() {
+      pointer.targetStrength = 0;
+      setPaused(true);
+    }
+
+    function onWindowFocus() {
+      setPaused(document.hidden);
     }
 
     resize();
@@ -258,11 +288,15 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
       const dt = lastTime > 0 ? Math.min(0.05, (now - lastTime) * 0.001) : 1 / 60;
       lastTime = now;
 
-      const lerpPos = reducedMotion ? 1 : 1 - Math.exp(-3.0 * dt);
-      const lerpAlpha = reducedMotion ? 1 : 1 - Math.exp(-2.15 * dt);
-      pointer.x += (pointer.targetX - pointer.x) * lerpPos;
-      pointer.y += (pointer.targetY - pointer.y) * lerpPos;
-      pointer.strength += (pointer.targetStrength - pointer.strength) * lerpAlpha;
+      if (staticMode) {
+        pointer.strength = 0;
+      } else {
+        const lerpPos = 1 - Math.exp(-3.0 * dt);
+        const lerpAlpha = 1 - Math.exp(-2.15 * dt);
+        pointer.x += (pointer.targetX - pointer.x) * lerpPos;
+        pointer.y += (pointer.targetY - pointer.y) * lerpPos;
+        pointer.strength += (pointer.targetStrength - pointer.strength) * lerpAlpha;
+      }
 
       ctx.clearRect(0, 0, width, height);
 
@@ -435,7 +469,7 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
     }
 
     function render(now: number) {
-      if (hidden) {
+      if (paused || staticMode) {
         rafId = 0;
         return;
       }
@@ -444,16 +478,24 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
     }
 
     window.addEventListener("resize", resize);
+
+    if (staticMode) {
+      drawFrame(1200);
+      return () => {
+        window.removeEventListener("resize", resize);
+      };
+    }
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerleave", onPointerLeave);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
 
-    if (reducedMotion) {
-      drawFrame(1200);
-    } else {
-      // Paint frame 0 synchronously on mount so glassmorphic backdrop-filter behind InputBar
-      // has live ambient luminance immediately from the very first millisecond
-      drawFrame(performance.now());
+    // Paint frame 0 synchronously on mount so glassmorphic backdrop-filter behind InputBar
+    // has live ambient luminance immediately from the very first millisecond
+    drawFrame(performance.now());
+    if (!paused) {
       rafId = window.requestAnimationFrame(render);
     }
 
@@ -463,8 +505,10 @@ export const HomeBackdrop = memo(function HomeBackdrop() {
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", onPointerLeave);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
     };
-  }, []);
+  }, [reducedAnimations]);
 
   return (
     <div className="home-backdrop" aria-hidden="true">

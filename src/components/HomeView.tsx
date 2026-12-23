@@ -15,6 +15,7 @@ import { InputBar } from "./InputBar";
 
 interface HomeViewProps {
   downloads: DownloadItem[];
+  reducedAnimations: boolean;
   mode: MediaMode;
   quality: string;
   fps: string;
@@ -47,6 +48,7 @@ interface HomeViewProps {
 
 export function HomeView({
   downloads,
+  reducedAnimations,
   mode,
   quality,
   fps,
@@ -126,7 +128,7 @@ export function HomeView({
   if (downloads.length === 0) {
     return (
       <section className="hero-home" key="hero-home" aria-label={t.home.ariaHome}>
-        <HomeBackdrop />
+        <HomeBackdrop reducedAnimations={reducedAnimations} />
         <div className="hero-center">
           <h1 className="hero-title">{t.home.heroTitle}</h1>
           <div className="hero-input-wrap">{inputBarElement}</div>

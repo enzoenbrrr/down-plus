@@ -143,6 +143,9 @@ export interface Translations {
     languageTitle: string;
     languageDesc: string;
     languageLabel: string;
+    accessibilityTitle: string;
+    accessibilityDesc: string;
+    reducedAnimationsAria: string;
     outputFolderTitle: string;
     browse: string;
     open: string;
@@ -397,6 +400,10 @@ const FR: Translations = {
     languageTitle: "Langue",
     languageDesc: "Choisissez la langue d’affichage de l’interface DOWN+.",
     languageLabel: "Langue de l’interface",
+    accessibilityTitle: "Accessibilité",
+    accessibilityDesc:
+      "Désactive l’animation et le suivi du curseur sur le fond d’accueil pour réduire l’utilisation RAM et GPU.",
+    reducedAnimationsAria: "Réduire les animations",
     outputFolderTitle: "Dossier de sortie",
     browse: "Parcourir",
     open: "Ouvrir",
@@ -647,6 +654,10 @@ const EN: Translations = {
     languageTitle: "Language",
     languageDesc: "Choose the display language for the DOWN+ interface.",
     languageLabel: "Interface language",
+    accessibilityTitle: "Accessibility",
+    accessibilityDesc:
+      "Disable home backdrop animations and cursor tracking to keep a static background and lower RAM/GPU usage.",
+    reducedAnimationsAria: "Reduce animations",
     outputFolderTitle: "Output folder",
     browse: "Browse",
     open: "Open",
@@ -899,6 +910,10 @@ const RU: Translations = {
     languageTitle: "Язык",
     languageDesc: "Выберите язык интерфейса DOWN+.",
     languageLabel: "Язык интерфейса",
+    accessibilityTitle: "Доступность",
+    accessibilityDesc:
+      "Отключает анимацию и реакцию фона на курсор на главном экране для снижения нагрузки на RAM и GPU.",
+    reducedAnimationsAria: "Уменьшить анимации",
     outputFolderTitle: "Папка сохранения",
     browse: "Обзор",
     open: "Открыть",
