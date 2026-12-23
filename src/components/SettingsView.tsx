@@ -185,6 +185,7 @@ interface SettingsViewProps {
   onCheckAppUpdate: () => Promise<void>;
   onInstallAppUpdate: () => Promise<void>;
   scrollToUpdatesNonce?: number;
+  onConsumeScrollToUpdates?: () => void;
 }
 
 export function SettingsView({
@@ -212,6 +213,7 @@ export function SettingsView({
   onCheckAppUpdate,
   onInstallAppUpdate,
   scrollToUpdatesNonce = 0,
+  onConsumeScrollToUpdates,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
   const [savedToast, setSavedToast] = useState(false);
@@ -237,6 +239,7 @@ export function SettingsView({
           target.scrollIntoView({ behavior: "smooth", block: "start" });
         }
         setHighlightUpdates(true);
+        onConsumeScrollToUpdates?.();
         if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = window.setTimeout(() => setHighlightUpdates(false), 1800);
       });
@@ -245,7 +248,7 @@ export function SettingsView({
       window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
     };
-  }, [scrollToUpdatesNonce, lenisRef]);
+  }, [scrollToUpdatesNonce, lenisRef, onConsumeScrollToUpdates]);
 
   useEffect(() => {
     return () => {

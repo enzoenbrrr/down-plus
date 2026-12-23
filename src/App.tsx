@@ -668,9 +668,18 @@ export function App() {
     setSection("home");
   }, []);
 
+  const handleSelectSection = useCallback((nextSection: NavSection) => {
+    setScrollToUpdatesNonce(0);
+    setSection(nextSection);
+  }, []);
+
   const handleOpenUpdates = useCallback(() => {
     setSection("settings");
     setScrollToUpdatesNonce((n) => n + 1);
+  }, []);
+
+  const handleConsumeScrollToUpdates = useCallback(() => {
+    setScrollToUpdatesNonce(0);
   }, []);
 
   const handleOpenOutputFolder = useCallback(async () => {
@@ -990,7 +999,7 @@ export function App() {
 
       <Sidebar
         activeSection={section}
-        onSelectSection={setSection}
+        onSelectSection={handleSelectSection}
         hasUpdateAvailable={hasToolUpdate}
         onOpenUpdates={handleOpenUpdates}
         collapsed={sidebarCollapsed}
@@ -1076,6 +1085,7 @@ export function App() {
             onCheckAppUpdate={handleCheckAppUpdate}
             onInstallAppUpdate={handleInstallAppUpdate}
             scrollToUpdatesNonce={scrollToUpdatesNonce}
+            onConsumeScrollToUpdates={handleConsumeScrollToUpdates}
           />
         )}
       </main>
