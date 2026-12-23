@@ -168,11 +168,11 @@
     display: grid;
     place-items: center;
     color: rgb(255 255 255 / 0.56);
-    border: 1px solid rgb(255 255 255 / 0.08);
-    background-color: rgb(18 18 18 / 0.26);
+    border: 1px solid rgb(255 255 255 / 0.055);
+    background-color: rgb(18 18 18 / 0.24);
     background-clip: padding-box;
-    backdrop-filter: blur(8px) saturate(120%);
-    -webkit-backdrop-filter: blur(8px) saturate(120%);
+    backdrop-filter: blur(6px) saturate(118%);
+    -webkit-backdrop-filter: blur(6px) saturate(118%);
     transition:
       background-color var(--dur-med) var(--ease-smooth),
       color var(--dur-fast) var(--ease-gentle),
@@ -187,8 +187,8 @@
   }
 
   .kino-sidebar-toggle-btn:hover {
-    background-color: rgb(255 255 255 / 0.09);
-    border-color: rgb(255 255 255 / 0.15);
+    background-color: rgb(255 255 255 / 0.08);
+    border-color: rgb(255 255 255 / 0.11);
     color: rgb(255 255 255 / 0.96);
     box-shadow: 0 8px 22px rgb(0 0 0 / 0.28);
   }
@@ -198,14 +198,14 @@
   }
 
   .kino-sidebar.is-collapsed .kino-sidebar-toggle-btn {
-    background-color: rgb(20 20 20 / 0.32);
-    border-color: rgb(255 255 255 / 0.09);
+    background-color: rgb(20 20 20 / 0.28);
+    border-color: rgb(255 255 255 / 0.065);
     color: rgb(255 255 255 / 0.82);
   }
 
   .kino-sidebar.is-collapsed .kino-sidebar-toggle-btn:hover {
-    background-color: rgb(255 255 255 / 0.11);
-    border-color: rgb(255 255 255 / 0.16);
+    background-color: rgb(255 255 255 / 0.1);
+    border-color: rgb(255 255 255 / 0.12);
     color: #ffffff;
   }
 
@@ -251,9 +251,9 @@
     white-space: nowrap;
     overflow: clip;
     box-sizing: border-box;
-    background-color: rgb(18 18 18 / 0.18);
-    backdrop-filter: blur(8px) saturate(120%);
-    -webkit-backdrop-filter: blur(8px) saturate(120%);
+    background-color: rgb(18 18 18 / 0.16);
+    backdrop-filter: blur(6px) saturate(118%);
+    -webkit-backdrop-filter: blur(6px) saturate(118%);
     transition:
       background-color var(--dur-med) var(--ease-smooth),
       box-shadow var(--dur-med) var(--ease-smooth),
@@ -266,36 +266,36 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    border: 1px solid rgb(255 255 255 / 0.06);
+    border: 1px solid rgb(255 255 255 / 0.045);
     box-sizing: border-box;
     pointer-events: none;
     transition: border-color var(--dur-med) var(--ease-smooth);
   }
 
   .kino-sidebar.is-collapsed .kino-nav-item:not(.is-active) {
-    background-color: rgb(20 20 20 / 0.3);
+    background-color: rgb(20 20 20 / 0.26);
   }
 
   .kino-sidebar.is-collapsed .kino-nav-item:not(.is-active)::before {
-    border-color: rgb(255 255 255 / 0.09);
+    border-color: rgb(255 255 255 / 0.065);
   }
 
   .kino-nav-item:hover:not(.is-active) {
-    background-color: rgb(255 255 255 / 0.075);
+    background-color: rgb(255 255 255 / 0.07);
     color: rgb(255 255 255 / 0.94);
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.24);
   }
 
   .kino-nav-item:hover:not(.is-active)::before {
-    border-color: rgb(255 255 255 / 0.14);
+    border-color: rgb(255 255 255 / 0.1);
   }
 
   .kino-sidebar.is-collapsed .kino-nav-item:hover:not(.is-active) {
-    background-color: rgb(255 255 255 / 0.1);
+    background-color: rgb(255 255 255 / 0.09);
   }
 
   .kino-sidebar.is-collapsed .kino-nav-item:hover:not(.is-active)::before {
-    border-color: rgb(255 255 255 / 0.15);
+    border-color: rgb(255 255 255 / 0.11);
   }
 
   .kino-nav-item:active {
@@ -303,13 +303,13 @@
   }
 
   .kino-nav-item.is-active {
-    background-color: rgb(255 206 137 / 0.1);
+    background-color: rgb(255 206 137 / 0.09);
     box-shadow: 0 8px 22px rgb(0 0 0 / 0.26);
     color: var(--kino-accent);
   }
 
   .kino-nav-item.is-active::before {
-    border-color: rgb(255 206 137 / 0.24);
+    border-color: rgb(255 206 137 / 0.18);
   }
 
   .kino-nav-icon-slot {
@@ -450,11 +450,11 @@
     place-items: center;
     flex-shrink: 0;
     color: rgb(255 255 255 / 0.56);
-    border: 1px solid rgb(255 255 255 / 0.08);
-    background-color: rgb(18 18 18 / 0.26);
+    border: 1px solid rgb(255 255 255 / 0.055);
+    background-color: rgb(18 18 18 / 0.24);
     background-clip: padding-box;
-    backdrop-filter: blur(8px) saturate(120%);
-    -webkit-backdrop-filter: blur(8px) saturate(120%);
+    backdrop-filter: blur(6px) saturate(118%);
+    -webkit-backdrop-filter: blur(6px) saturate(118%);
     transition:
       background-color var(--dur-med) var(--ease-smooth),
       border-color var(--dur-med) var(--ease-smooth),
@@ -473,8 +473,8 @@
   }
 
   .kino-github-btn:hover {
-    background-color: rgb(255 255 255 / 0.09);
-    border-color: rgb(255 255 255 / 0.16);
+    background-color: rgb(255 255 255 / 0.08);
+    border-color: rgb(255 255 255 / 0.11);
     color: #ffffff;
   }
 
@@ -793,11 +793,11 @@
     box-sizing: border-box;
     padding: 12px 14px;
     border-radius: var(--radius-lg);
-    background-color: rgb(22 22 22 / 0.48);
+    background-color: rgb(20 20 20 / 0.42);
     background-clip: padding-box;
-    backdrop-filter: blur(26px) saturate(165%);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
-    border: 1px solid rgb(255 255 255 / 0.14);
+    backdrop-filter: blur(11px) saturate(130%);
+    -webkit-backdrop-filter: blur(11px) saturate(130%);
+    border: 1px solid rgb(255 255 255 / 0.08);
     overflow: clip;
     clip-path: inset(0 round var(--radius-lg));
     transition:
@@ -806,11 +806,11 @@
   }
 
   .kino-preview-card:hover {
-    border-color: var(--kino-border-strong);
+    border-color: rgb(255 255 255 / 0.13);
   }
 
   .kino-preview-card.is-probing {
-    border-color: rgb(255 206 137 / 0.22);
+    border-color: rgb(255 206 137 / 0.16);
   }
 
   /* Progressive Search Skeleton Shimmer (GPU transform-only sheen) */
@@ -1229,12 +1229,12 @@
     box-sizing: border-box;
     padding: 18px 20px 14px;
     border-radius: var(--radius-lg);
-    background-color: rgb(22 22 22 / 0.44);
+    background-color: rgb(20 20 20 / 0.38);
     background-clip: padding-box;
-    backdrop-filter: blur(28px) saturate(170%);
-    -webkit-backdrop-filter: blur(28px) saturate(170%);
-    border: 1px solid rgb(255 255 255 / 0.15);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.46);
+    backdrop-filter: blur(11px) saturate(130%);
+    -webkit-backdrop-filter: blur(11px) saturate(130%);
+    border: 1px solid rgb(255 255 255 / 0.08);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.42);
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -1246,15 +1246,15 @@
   }
 
   .kino-input-card.is-probing {
-    border-color: rgb(255 206 137 / 0.22);
+    border-color: rgb(255 206 137 / 0.16);
   }
 
   .kino-input-card.is-ready {
-    border-color: rgb(255 255 255 / 0.24);
+    border-color: rgb(255 255 255 / 0.13);
   }
 
   .kino-input-card.is-error {
-    border-color: rgb(255 122 122 / 0.28);
+    border-color: rgb(255 122 122 / 0.2);
   }
 
   .kino-input-card.is-drag-active {
@@ -1349,9 +1349,9 @@
       transparent 56%
     );
     background-clip: padding-box;
-    backdrop-filter: blur(26px) saturate(165%);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
-    border: 1px solid rgb(255 122 122 / 0.22);
+    backdrop-filter: blur(11px) saturate(130%);
+    -webkit-backdrop-filter: blur(11px) saturate(130%);
+    border: 1px solid rgb(255 122 122 / 0.15);
     pointer-events: auto;
     animation: kino-toast-in 0.52s var(--ease-smooth) both;
     transition:
@@ -1361,7 +1361,7 @@
   }
 
   .kino-toast:hover {
-    border-color: rgb(255 130 130 / 0.34);
+    border-color: rgb(255 130 130 / 0.24);
   }
 
   .kino-toast.is-closing {
@@ -1481,8 +1481,8 @@
   }
 
   .kino-input-card:focus-within {
-    border-color: rgb(255 255 255 / 0.24);
-    box-shadow: 0 20px 56px rgb(0 0 0 / 0.56);
+    border-color: rgb(255 255 255 / 0.13);
+    box-shadow: 0 20px 56px rgb(0 0 0 / 0.52);
   }
 
   .kino-input-row {
@@ -1528,8 +1528,8 @@
 
   .kino-add-file-btn:hover:not(:disabled),
   .kino-add-file-btn:focus-visible:not(:disabled) {
-    background-color: rgb(255 255 255 / 0.09);
-    border-color: rgb(255 255 255 / 0.14);
+    background-color: rgb(255 255 255 / 0.08);
+    border-color: rgb(255 255 255 / 0.08);
     color: #ffffff;
   }
 
@@ -1575,8 +1575,8 @@
   }
 
   .kino-icon-btn:hover:not(:disabled) {
-    background-color: rgb(255 255 255 / 0.09);
-    border-color: rgb(255 255 255 / 0.14);
+    background-color: rgb(255 255 255 / 0.08);
+    border-color: rgb(255 255 255 / 0.08);
   }
 
   .kino-icon-btn:active:not(:disabled) {
@@ -1679,9 +1679,9 @@
 
   .kino-option-trigger:hover {
     color: var(--kino-text);
-    background-color: rgb(255 255 255 / 0.09);
+    background-color: rgb(255 255 255 / 0.08);
     background-clip: padding-box;
-    border-color: rgb(255 255 255 / 0.13);
+    border-color: rgb(255 255 255 / 0.08);
   }
 
   .kino-option-trigger.is-audio {
@@ -1745,15 +1745,15 @@
     gap: 2px;
     padding: 6px;
     border-radius: var(--radius-md);
-    border: 1px solid rgb(255 255 255 / 0.16);
-    background-color: rgb(22 22 22 / 0.46);
+    border: 1px solid rgb(255 255 255 / 0.08);
+    background-color: rgb(20 20 20 / 0.42);
     background-clip: padding-box;
-    backdrop-filter: blur(28px) saturate(170%);
-    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(11px) saturate(130%);
+    -webkit-backdrop-filter: blur(11px) saturate(130%);
     color: var(--kino-text);
     box-shadow:
       var(--shadow-popover),
-      inset 0 1px 0 rgb(255 255 255 / 0.06);
+      inset 0 1px 0 rgb(255 255 255 / 0.04);
     min-inline-size: 148px;
     opacity: 0;
     transition-property: opacity, transform, display, overlay;
@@ -2873,9 +2873,9 @@
   }
 
   .kino-select-popover {
-    background-color: rgb(22 22 22 / 0.48);
-    backdrop-filter: blur(28px) saturate(170%);
-    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    background-color: rgb(20 20 20 / 0.44);
+    backdrop-filter: blur(11px) saturate(130%);
+    -webkit-backdrop-filter: blur(11px) saturate(130%);
     min-inline-size: 148px;
     max-block-size: 260px;
     overflow-y: auto;
