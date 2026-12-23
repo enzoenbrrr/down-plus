@@ -1832,9 +1832,7 @@ export const InputBar = memo(function InputBar({
                       className="kino-popover"
                     >
                       <span className="kino-popover-group-label">
-                        {realQualities
-                          ? t.input.availableQualitiesGroup
-                          : t.input.videoQualityGroup}
+                        {t.input.videoQualityGroup}
                       </span>
                       {qualityChoices.map((q) => (
                         <button
@@ -1871,7 +1869,7 @@ export const InputBar = memo(function InputBar({
                       className="kino-popover"
                     >
                       <span className="kino-popover-group-label">
-                        {realFpsForQuality ? t.input.availableFpsGroup : t.input.fpsGroup}
+                        {t.input.fpsGroup}
                       </span>
                       {fpsChoices.map((f) => (
                         <button

@@ -61,9 +61,7 @@ export interface Translations {
     hdLabel: string;
     videoGroup: string;
     audioGroup: string;
-    availableQualitiesGroup: string;
     videoQualityGroup: string;
-    availableFpsGroup: string;
     fpsGroup: string;
     audioBitrateGroup: string;
     resolutionGroup: string;
@@ -324,9 +322,7 @@ const FR: Translations = {
     hdLabel: "1080p (HD)",
     videoGroup: "Vidéo",
     audioGroup: "Musique / Audio",
-    availableQualitiesGroup: "Qualités disponibles",
     videoQualityGroup: "Qualité vidéo",
-    availableFpsGroup: "IPS disponibles",
     fpsGroup: "Images / seconde",
     audioBitrateGroup: "Débit audio",
     resolutionGroup: "Résolution",
@@ -588,9 +584,7 @@ const EN: Translations = {
     hdLabel: "1080p (HD)",
     videoGroup: "Video",
     audioGroup: "Music / Audio",
-    availableQualitiesGroup: "Available qualities",
     videoQualityGroup: "Video quality",
-    availableFpsGroup: "Available FPS",
     fpsGroup: "Frame rate",
     audioBitrateGroup: "Audio bitrate",
     resolutionGroup: "Resolution",
@@ -856,9 +850,7 @@ const RU: Translations = {
     hdLabel: "1080p (HD)",
     videoGroup: "Видео",
     audioGroup: "Музыка / Аудио",
-    availableQualitiesGroup: "Доступное качество",
     videoQualityGroup: "Качество видео",
-    availableFpsGroup: "Доступные кадры",
     fpsGroup: "Кадров в секунду",
     audioBitrateGroup: "Битрейт аудио",
     resolutionGroup: "Разрешение",
