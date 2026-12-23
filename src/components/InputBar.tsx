@@ -844,12 +844,6 @@ export const InputBar = memo(function InputBar({
     ? ["Max", ...realFpsForQuality]
     : [...VIDEO_FPS_OPTIONS];
 
-  const resolvedMaxQuality = probed?.maxQuality ?? null;
-  const resolvedMaxFps =
-    (effectiveQualityForFps && probed?.fpsByQuality[effectiveQualityForFps]?.[0]) ||
-    probed?.maxFps ||
-    null;
-
   function closePopover(id: string) {
     const el = document.getElementById(id) as (HTMLElement & { hidePopover?: () => void }) | null;
     if (el && typeof el.hidePopover === "function") {
@@ -1193,18 +1187,10 @@ export const InputBar = memo(function InputBar({
   }
 
   const qualityLabel =
-    activeQuality === "Max"
-      ? resolvedMaxQuality
-        ? `${t.input.maxLabel} (${resolvedMaxQuality})`
-        : t.input.maxLabel
-      : formatQualityLabel(activeQuality, lang);
+    activeQuality === "Max" ? t.input.maxLabel : formatQualityLabel(activeQuality, lang);
 
   const fpsLabel =
-    activeFps === "Max"
-      ? resolvedMaxFps
-        ? `${t.input.maxLabel} (${formatFpsLabel(resolvedMaxFps, lang)})`
-        : t.input.maxFpsLabel
-      : formatFpsLabel(activeFps, lang);
+    activeFps === "Max" ? t.input.maxFpsLabel : formatFpsLabel(activeFps, lang);
 
   const isBusy = probing || submitting || localProbing || localSubmitting;
   const isDisabled = submitting || localSubmitting;
@@ -1857,11 +1843,7 @@ export const InputBar = memo(function InputBar({
                           className={`kino-popover-option ${activeQuality === q ? "is-selected" : ""}`}
                           onClick={() => handleSelectQuality(q)}
                         >
-                          <span>
-                            {q === "Max" && resolvedMaxQuality
-                              ? `${t.input.maxLabel} (${resolvedMaxQuality})`
-                              : formatQualityLabel(q, lang)}
-                          </span>
+                          <span>{formatQualityLabel(q, lang)}</span>
                           {activeQuality === q && <UiIcon name="check" size={11} />}
                         </button>
                       ))}
@@ -1898,11 +1880,7 @@ export const InputBar = memo(function InputBar({
                           className={`kino-popover-option ${activeFps === f ? "is-selected" : ""}`}
                           onClick={() => handleSelectFps(f)}
                         >
-                          <span>
-                            {f === "Max" && resolvedMaxFps
-                              ? `${t.input.maxLabel} (${formatFpsLabel(resolvedMaxFps, lang)})`
-                              : formatFpsLabel(f, lang)}
-                          </span>
+                          <span>{formatFpsLabel(f, lang)}</span>
                           {activeFps === f && <UiIcon name="check" size={11} />}
                         </button>
                       ))}
