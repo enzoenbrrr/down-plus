@@ -1317,6 +1317,11 @@ export const InputBar = memo(function InputBar({
                   {singleLocalFile.title}
                 </p>
                 <div className="kino-preview-meta">
+                  <SourceBadge
+                    url={singleLocalFile.path}
+                    extractor="Convertisseur"
+                    showLabel
+                  />
                   {singleLocalMeta.duration && (
                     <span className="kino-preview-meta-item">
                       <UiIcon name="clock" size={12} />
@@ -1330,11 +1335,6 @@ export const InputBar = memo(function InputBar({
               </div>
 
               <div className="kino-preview-right">
-                <SourceBadge
-                  url={singleLocalFile.path}
-                  extractor="Convertisseur"
-                  showLabel={false}
-                />
                 <button
                   type="button"
                   className="kino-preview-clear"
@@ -1468,14 +1468,10 @@ export const InputBar = memo(function InputBar({
               <div className="kino-preview-info">
                 <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
                 <div className="kino-preview-meta">
+                  <SourceBadge url="local" extractor="Convertisseur" showLabel />
                   <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
                   <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                  <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
                 </div>
-              </div>
-
-              <div className="kino-preview-right">
-                <SourceBadge url="local" extractor="Convertisseur" showLabel={false} />
               </div>
             </div>
           )}
@@ -1522,6 +1518,13 @@ export const InputBar = memo(function InputBar({
                 )}
 
                 <div className="kino-preview-meta">
+                  <SourceBadge
+                    url={activeUrlPreview.url}
+                    extractor={activeUrlPreview.extractor}
+                    referer={activeUrlPreview.referer}
+                    showLabel
+                  />
+
                   {previewDuration ? (
                     <span className="kino-preview-meta-item kino-field-reveal">
                       <UiIcon name="clock" size={12} />
@@ -1559,12 +1562,6 @@ export const InputBar = memo(function InputBar({
               </div>
 
               <div className="kino-preview-right">
-                <SourceBadge
-                  url={activeUrlPreview.url}
-                  extractor={activeUrlPreview.extractor}
-                  referer={activeUrlPreview.referer}
-                  showLabel={false}
-                />
                 <button
                   type="button"
                   className="kino-preview-clear"

@@ -176,6 +176,16 @@ export function SourceBadge({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            // Google's favicon CDN returns HTTP 200 with a generic 16×16 grey globe when a
+            // domain has no icon; step down to origin /favicon.ico (then our blue Flaticon globe).
+            if (fallbackTier === 0 && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
+              setFallbackTier(1);
+            } else if (img.naturalWidth === 0 || img.naturalHeight === 0) {
+              setFallbackTier((prev) => (prev < 2 ? ((prev + 1) as 1 | 2) : 2));
+            }
+          }}
           onError={() => setFallbackTier((prev) => (prev < 2 ? ((prev + 1) as 1 | 2) : 2))}
         />
       ) : (
