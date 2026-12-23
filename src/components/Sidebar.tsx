@@ -83,7 +83,7 @@ export const Sidebar = memo(function Sidebar({
           onClick={() => onSelectSection("home")}
         >
           <span className="kino-nav-icon-slot" aria-hidden="true">
-            <UiIcon name="video-camera-alt" size={16} />
+            <UiIcon name="video-camera-alt" size={16} className="kino-nav-icon-home" />
           </span>
           <span className="kino-nav-label" aria-hidden={collapsed}>
             {t.nav.home}
@@ -99,7 +99,7 @@ export const Sidebar = memo(function Sidebar({
           onClick={() => onSelectSection("history")}
         >
           <span className="kino-nav-icon-slot" aria-hidden="true">
-            <UiIcon name="time-past" size={16} />
+            <UiIcon name="time-past" size={16} className="kino-nav-icon-history" />
           </span>
           <span className="kino-nav-label" aria-hidden={collapsed}>
             {t.nav.history}
@@ -115,7 +115,7 @@ export const Sidebar = memo(function Sidebar({
           onClick={() => onSelectSection("settings")}
         >
           <span className="kino-nav-icon-slot" aria-hidden="true">
-            <UiIcon name="tools" size={16} />
+            <UiIcon name="tools" size={16} className="kino-nav-icon-settings" />
           </span>
           <span className="kino-nav-label" aria-hidden={collapsed}>
             {t.nav.settings}

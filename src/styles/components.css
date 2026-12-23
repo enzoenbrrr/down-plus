@@ -218,6 +218,14 @@
     transform: rotate(180deg);
   }
 
+  .kino-sidebar-toggle-btn:hover .kino-toggle-chevron:not(.is-flipped) {
+    transform: translateX(-2px);
+  }
+
+  .kino-sidebar-toggle-btn:hover .kino-toggle-chevron.is-flipped {
+    transform: rotate(180deg) translateX(-2px);
+  }
+
   .kino-nav {
     display: flex;
     flex-direction: column;
@@ -317,7 +325,34 @@
   .kino-nav-icon-slot > img,
   .kino-nav-icon-slot > .ui-icon {
     display: inline-flex;
-    transition: color var(--dur-med) var(--ease-smooth);
+    transition:
+      color var(--dur-med) var(--ease-smooth),
+      transform 0.5s cubic-bezier(0.34, 1.45, 0.64, 1);
+  }
+
+  /* Custom signature hover micro-animations for each sidebar icon */
+  .kino-nav-item:hover .kino-nav-icon-home {
+    transform: rotate(-10deg) translateY(-1px) scale(1.08);
+  }
+
+  .kino-nav-item:hover .kino-nav-icon-history {
+    animation: kino-history-rewind 0.78s var(--ease-smooth) both;
+  }
+
+  @keyframes kino-history-rewind {
+    0% {
+      transform: rotate(0deg) scale(1);
+    }
+    60% {
+      transform: rotate(-376deg) scale(1.07);
+    }
+    100% {
+      transform: rotate(-360deg) scale(1);
+    }
+  }
+
+  .kino-nav-item:hover .kino-nav-icon-settings {
+    transform: rotate(28deg) scale(1.08);
   }
 
   .kino-nav-label {
@@ -430,6 +465,11 @@
   .kino-github-btn > svg {
     display: block;
     transform: translateY(0.5px);
+    transition: transform 0.46s cubic-bezier(0.34, 1.5, 0.64, 1);
+  }
+
+  .kino-github-btn:hover > svg {
+    transform: translateY(0.5px) rotate(-8deg) scale(1.1);
   }
 
   .kino-github-btn:hover {
@@ -3510,8 +3550,19 @@
     .setup-card,
     .setup-pulse,
     .kino-nav-dot.is-pulse,
+    .kino-nav-item:hover .kino-nav-icon-history,
     .update-banner {
       animation: none;
+    }
+
+    .kino-nav-item:hover .kino-nav-icon-home,
+    .kino-nav-item:hover .kino-nav-icon-settings,
+    .kino-nav-item.is-update-btn:hover .kino-update-refresh-icon {
+      transform: none;
+    }
+
+    .kino-github-btn:hover > svg {
+      transform: translateY(0.5px);
     }
   }
 }
