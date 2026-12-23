@@ -13,16 +13,22 @@ export type UiIconName =
   | "exchange"
   | "exclamation"
   | "eye"
+  | "file-audio"
+  | "file-video"
   | "folder"
   | "globe"
+  | "music-alt"
   | "play"
   | "plus-small"
   | "refresh"
+  | "screen"
   | "social-network"
+  | "tachometer-fast"
   | "theater-masks"
   | "time-past"
   | "tools"
-  | "video-camera-alt";
+  | "video-camera-alt"
+  | "waveform";
 
 interface UiIconProps {
   name: UiIconName;

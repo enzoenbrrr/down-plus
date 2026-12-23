@@ -1633,9 +1633,12 @@ export const InputBar = memo(function InputBar({
                       {...({ popovertarget: qualityPopId } as Record<string, string>)}
                       title={t.input.resolutionTitle}
                     >
-                      {convVideoQuality === "Originale"
-                        ? t.input.originalLabel
-                        : convVideoQuality}
+                      <UiIcon name="screen" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">
+                        {convVideoQuality === "Originale"
+                          ? t.input.originalLabel
+                          : convVideoQuality}
+                      </span>
                     </button>
                     <div
                       id={qualityPopId}
@@ -1672,14 +1675,21 @@ export const InputBar = memo(function InputBar({
                         }}
                         title={t.input.audioBackToVideoConvertTitle}
                       >
-                        {t.input.audioLabel}
+                        <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                        <span className="kino-option-label">{t.input.audioLabel}</span>
                       </button>
                     ) : (
-                      <span className="kino-option-static is-audio">{t.input.audioLabel}</span>
+                      <span className="kino-option-static is-audio">
+                        <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                        <span className="kino-option-label">{t.input.audioLabel}</span>
+                      </span>
                     )}
 
                     {convIsLosslessAudio ? (
-                      <span className="kino-option-static">{t.input.losslessLabel}</span>
+                      <span className="kino-option-static">
+                        <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                        <span className="kino-option-label">{t.input.losslessLabel}</span>
+                      </span>
                     ) : (
                       <>
                         <button
@@ -1689,7 +1699,8 @@ export const InputBar = memo(function InputBar({
                           {...({ popovertarget: qualityPopId } as Record<string, string>)}
                           title={t.input.audioBitrateTitle}
                         >
-                          {convAudioBitrate}
+                          <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                          <span className="kino-option-label">{convAudioBitrate}</span>
                         </button>
                         <div
                           id={qualityPopId}
@@ -1726,7 +1737,12 @@ export const InputBar = memo(function InputBar({
                   {...({ popovertarget: formatPopId } as Record<string, string>)}
                   title={t.input.targetFormatTitle}
                 >
-                  {convFormat}
+                  <UiIcon
+                    name={convTargetIsAudio ? "file-audio" : "file-video"}
+                    size={12}
+                    className="kino-option-icon"
+                  />
+                  <span className="kino-option-label">{convFormat}</span>
                 </button>
                 <div
                   id={formatPopId}
@@ -1771,7 +1787,10 @@ export const InputBar = memo(function InputBar({
                   {...({ popovertarget: destPopId } as Record<string, string>)}
                   title={t.input.destTitle}
                 >
-                  {convSaveNextToSource ? t.input.destSource : t.input.destDownPlus}
+                  <UiIcon name="folder" size={12} className="kino-option-icon" />
+                  <span className="kino-option-label">
+                    {convSaveNextToSource ? t.input.destSource : t.input.destDownPlus}
+                  </span>
                 </button>
                 <div
                   id={destPopId}
@@ -1818,7 +1837,8 @@ export const InputBar = memo(function InputBar({
                           : t.input.qualityTitleDefault
                       }
                     >
-                      {qualityLabel}
+                      <UiIcon name="screen" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">{qualityLabel}</span>
                     </button>
                     <div
                       id={qualityPopId}
@@ -1860,7 +1880,8 @@ export const InputBar = memo(function InputBar({
                           : t.input.fpsTitleDefault
                       }
                     >
-                      {fpsLabel}
+                      <UiIcon name="tachometer-fast" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">{fpsLabel}</span>
                     </button>
                     <div
                       id={fpsPopId}
@@ -1899,7 +1920,8 @@ export const InputBar = memo(function InputBar({
                       }}
                       title={t.input.audioBackToVideoTitle}
                     >
-                      {t.input.audioLabel}
+                      <UiIcon name="music-alt" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">{t.input.audioLabel}</span>
                     </button>
 
                     <button
@@ -1909,7 +1931,10 @@ export const InputBar = memo(function InputBar({
                       {...({ popovertarget: qualityPopId } as Record<string, string>)}
                       title={t.input.audioBitrateTitle}
                     >
-                      {isLosslessAudio ? t.input.losslessLabel : audioBitrate}
+                      <UiIcon name="waveform" size={12} className="kino-option-icon" />
+                      <span className="kino-option-label">
+                        {isLosslessAudio ? t.input.losslessLabel : audioBitrate}
+                      </span>
                     </button>
                     <div
                       id={qualityPopId}
@@ -1944,7 +1969,12 @@ export const InputBar = memo(function InputBar({
                   {...({ popovertarget: formatPopId } as Record<string, string>)}
                   title={t.input.formatTitle}
                 >
-                  {format}
+                  <UiIcon
+                    name={mode === "audio" ? "file-audio" : "file-video"}
+                    size={12}
+                    className="kino-option-icon"
+                  />
+                  <span className="kino-option-label">{format}</span>
                 </button>
                 <div
                   id={formatPopId}
