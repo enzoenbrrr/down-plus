@@ -1,5 +1,5 @@
 import Lenis from "lenis";
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 /**
  * Attaches buttery-smooth inertia scrolling (Lenis) to an inner scrollable view
@@ -10,9 +10,14 @@ export function useSmoothScroll(
   wrapperRef: RefObject<HTMLElement | null>,
   contentRef: RefObject<HTMLElement | null>,
   enabled = true
-) {
+): RefObject<Lenis | null> {
+  const lenisRef = useRef<Lenis | null>(null);
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      lenisRef.current = null;
+      return;
+    }
     const wrapper = wrapperRef.current;
     const content = contentRef.current;
     if (!wrapper || !content) return;
@@ -36,9 +41,13 @@ export function useSmoothScroll(
           )
         ),
     });
+    lenisRef.current = lenis;
 
     return () => {
+      lenisRef.current = null;
       lenis.destroy();
     };
   }, [wrapperRef, contentRef, enabled]);
+
+  return lenisRef;
 }

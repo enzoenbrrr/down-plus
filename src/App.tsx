@@ -6,7 +6,6 @@ import { SettingsView } from "./components/SettingsView";
 import { SetupModal } from "./components/SetupModal";
 import { Sidebar } from "./components/Sidebar";
 import { UiIcon } from "./components/UiIcon";
-import { UpdateBanner } from "./components/UpdateBanner";
 import { I18nProvider, getInitialLanguage, normalizeLanguage } from "./i18n";
 import { TRANSLATIONS } from "./i18n/translations";
 import {
@@ -50,6 +49,7 @@ import {
   updateYtdlp,
 } from "./utils/tauriBridge";
 import {
+  APP_VERSION,
   checkForAppUpdate,
   getCurrentAppVersion,
   type AppUpdateProgress,
@@ -220,14 +220,14 @@ export function App() {
   const [setupFinished, setSetupFinished] = useState(false);
 
   // DOWN+ app auto-updater state (tauri-plugin-updater)
-  const [appVersion, setAppVersion] = useState("1.0.0-beta.1");
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [appUpdate, setAppUpdate] = useState<AvailableAppUpdate | null>(null);
-  const [appUpdateDismissed, setAppUpdateDismissed] = useState(false);
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
   const [appUpdateCheckedOnce, setAppUpdateCheckedOnce] = useState(false);
   const [installingAppUpdate, setInstallingAppUpdate] = useState(false);
   const [appUpdateProgress, setAppUpdateProgress] = useState<AppUpdateProgress | null>(null);
   const [appUpdateError, setAppUpdateError] = useState<string | null>(null);
+  const [scrollToUpdatesNonce, setScrollToUpdatesNonce] = useState(0);
 
   const downloadsRef = useRef<DownloadItem[]>(downloads);
   downloadsRef.current = downloads;
@@ -357,17 +357,19 @@ export function App() {
   // Silent background check for a newer DOWN+ GitHub Release shortly after launch
   useEffect(() => {
     let cancelled = false;
+    const isDemoUpdate =
+      !isTauriRuntime() && new URLSearchParams(window.location.search).get("demo") === "update";
     const timer = window.setTimeout(async () => {
       try {
         const found = await checkForAppUpdate();
         if (!cancelled && found) {
           setAppUpdate(found);
-          setAppUpdateDismissed(false);
+          setAppUpdateCheckedOnce(true);
         }
       } catch {
         // Ignore silent startup check failures (offline, no published release yet, etc.)
       }
-    }, 2400);
+    }, isDemoUpdate ? 0 : 2400);
 
     return () => {
       cancelled = true;
@@ -666,8 +668,9 @@ export function App() {
     setSection("home");
   }, []);
 
-  const handleDismissUpdateBanner = useCallback(() => {
-    setAppUpdateDismissed(true);
+  const handleOpenUpdates = useCallback(() => {
+    setSection("settings");
+    setScrollToUpdatesNonce((n) => n + 1);
   }, []);
 
   const handleOpenOutputFolder = useCallback(async () => {
@@ -795,9 +798,6 @@ export function App() {
       const found = await checkForAppUpdate();
       setAppUpdate(found);
       setAppUpdateCheckedOnce(true);
-      if (found) {
-        setAppUpdateDismissed(false);
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAppUpdateError(
@@ -822,6 +822,12 @@ export function App() {
     });
     try {
       await appUpdate.install((prog) => setAppUpdateProgress(prog));
+      if (!isTauriRuntime()) {
+        setAppVersion(appUpdate.version);
+        setAppUpdate(null);
+        setInstallingAppUpdate(false);
+        setAppUpdateProgress(null);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAppUpdateError(msg);
@@ -966,17 +972,6 @@ export function App() {
           </div>
         </div>
 
-      {appUpdate && !appUpdateDismissed && !showSetupModal && (
-        <UpdateBanner
-          update={appUpdate}
-          installing={installingAppUpdate}
-          progress={appUpdateProgress}
-          error={appUpdateError}
-          onInstall={handleInstallAppUpdate}
-          onDismiss={handleDismissUpdateBanner}
-        />
-      )}
-
       {showSetupModal && toolsStatus && (
         <SetupModal
           toolsStatus={toolsStatus}
@@ -996,7 +991,8 @@ export function App() {
       <Sidebar
         activeSection={section}
         onSelectSection={setSection}
-        hasToolUpdate={hasToolUpdate}
+        hasUpdateAvailable={hasToolUpdate}
+        onOpenUpdates={handleOpenUpdates}
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
         onOpenGithub={handleOpenGithub}
@@ -1079,6 +1075,7 @@ export function App() {
             appUpdateError={appUpdateError}
             onCheckAppUpdate={handleCheckAppUpdate}
             onInstallAppUpdate={handleInstallAppUpdate}
+            scrollToUpdatesNonce={scrollToUpdatesNonce}
           />
         )}
       </main>

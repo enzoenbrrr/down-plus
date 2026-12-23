@@ -184,6 +184,7 @@ interface SettingsViewProps {
   appUpdateError: string | null;
   onCheckAppUpdate: () => Promise<void>;
   onInstallAppUpdate: () => Promise<void>;
+  scrollToUpdatesNonce?: number;
 }
 
 export function SettingsView({
@@ -210,14 +211,47 @@ export function SettingsView({
   appUpdateError,
   onCheckAppUpdate,
   onInstallAppUpdate,
+  scrollToUpdatesNonce = 0,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
   const [savedToast, setSavedToast] = useState(false);
+  const [highlightUpdates, setHighlightUpdates] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  useSmoothScroll(scrollRef, contentRef);
+  const updatesCardRef = useRef<HTMLDivElement>(null);
+  const lenisRef = useSmoothScroll(scrollRef, contentRef);
+
+  useEffect(() => {
+    if (!scrollToUpdatesNonce) return;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const target = updatesCardRef.current;
+        if (!target) return;
+        if (lenisRef.current) {
+          lenisRef.current.scrollTo(target, { offset: -28, duration: 0.85 });
+        } else {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        setHighlightUpdates(true);
+        if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = window.setTimeout(() => setHighlightUpdates(false), 1800);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [scrollToUpdatesNonce, lenisRef]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (logBoxRef.current) {
@@ -491,8 +525,12 @@ export function SettingsView({
             </div>
           </div>
 
-          {/* 5. Mises à jour & Moteurs */}
-          <div className="settings-card">
+          {/* 6. Mises à jour & Moteurs */}
+          <div
+            id="settings-updates-section"
+            ref={updatesCardRef}
+            className={`settings-card ${highlightUpdates ? "is-highlight" : ""}`}
+          >
             <div className="settings-card-header">
               <h2 className="settings-card-title">{t.settings.updatesTitle}</h2>
               <div className="settings-header-actions">
@@ -543,7 +581,7 @@ export function SettingsView({
                     ? appUpdateProgress?.percent != null
                       ? `${appUpdateProgress.percent}%`
                       : t.settings.installing
-                    : t.settings.install}
+                    : t.settings.update}
                 </button>
               )}
             </div>

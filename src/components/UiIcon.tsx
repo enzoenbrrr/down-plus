@@ -17,6 +17,7 @@ export type UiIconName =
   | "globe"
   | "play"
   | "plus-small"
+  | "refresh"
   | "social-network"
   | "theater-masks"
   | "time-past"

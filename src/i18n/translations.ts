@@ -9,6 +9,7 @@ export interface Translations {
     settings: string;
     expandSidebar: string;
     collapseSidebar: string;
+    updateAvailable: string;
     updateAvailableTooltip: string;
     openGithub: string;
     devVersion: string;
@@ -260,6 +261,7 @@ const FR: Translations = {
     settings: "Paramètres",
     expandSidebar: "Déplier le menu",
     collapseSidebar: "Réduire le menu",
+    updateAvailable: "Mise à jour",
     updateAvailableTooltip: "Mise à jour disponible pour DOWN+, yt-dlp ou FFmpeg",
     openGithub: "Ouvrir le dépôt GitHub DOWN+",
     devVersion: "v26.12.23-beta.2",
@@ -514,6 +516,7 @@ const EN: Translations = {
     settings: "Settings",
     expandSidebar: "Expand sidebar",
     collapseSidebar: "Collapse sidebar",
+    updateAvailable: "Update ready",
     updateAvailableTooltip: "Update available for DOWN+, yt-dlp, or FFmpeg",
     openGithub: "Open DOWN+ GitHub repository",
     devVersion: "v26.12.23-beta.2",
@@ -770,6 +773,7 @@ const RU: Translations = {
     settings: "Настройки",
     expandSidebar: "Развернуть меню",
     collapseSidebar: "Свернуть меню",
+    updateAvailable: "Обновление",
     updateAvailableTooltip: "Доступно обновление для DOWN+, yt-dlp или FFmpeg",
     openGithub: "Открыть репозиторий DOWN+ на GitHub",
     devVersion: "v26.12.23-beta.2",

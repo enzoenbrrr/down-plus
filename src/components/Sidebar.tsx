@@ -8,7 +8,8 @@ import { UiIcon } from "./UiIcon";
 interface SidebarProps {
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
-  hasToolUpdate: boolean;
+  hasUpdateAvailable: boolean;
+  onOpenUpdates: () => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onOpenGithub: () => void;
@@ -17,7 +18,8 @@ interface SidebarProps {
 export const Sidebar = memo(function Sidebar({
   activeSection,
   onSelectSection,
-  hasToolUpdate,
+  hasUpdateAvailable,
+  onOpenUpdates,
   collapsed,
   onToggleCollapse,
   onOpenGithub,
@@ -118,14 +120,25 @@ export const Sidebar = memo(function Sidebar({
           <span className="kino-nav-label" aria-hidden={collapsed}>
             {t.nav.settings}
           </span>
-          {hasToolUpdate && (
-            <span
-              className="kino-nav-dot"
-              title={t.nav.updateAvailableTooltip}
-              aria-label={t.nav.updateAvailableTooltip}
-            />
-          )}
         </button>
+
+        {hasUpdateAvailable && (
+          <button
+            type="button"
+            className="kino-nav-item is-update-btn"
+            title={t.nav.updateAvailableTooltip}
+            aria-label={t.nav.updateAvailableTooltip}
+            onClick={onOpenUpdates}
+          >
+            <span className="kino-nav-icon-slot" aria-hidden="true">
+              <UiIcon name="refresh" size={16} className="kino-update-refresh-icon" />
+            </span>
+            <span className="kino-nav-label" aria-hidden={collapsed}>
+              {t.nav.updateAvailable}
+            </span>
+            <span className="kino-nav-dot is-pulse" aria-hidden="true" />
+          </button>
+        )}
       </nav>
 
       <div className="kino-sidebar-footer">
