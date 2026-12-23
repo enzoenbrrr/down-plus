@@ -1,0 +1,71 @@
+@layer reset, base, theme, components, utilities;
+
+@layer theme {
+  :root {
+    color-scheme: dark;
+    interpolate-size: allow-keywords;
+
+    /* Core Figma DOWN+ Palette */
+    --kino-bg: #0b0b0b;
+    --kino-bg-fade: #0c0c0b;
+    --kino-surface: rgb(29 29 29 / 0.6);
+    --kino-surface-solid: #191919;
+    --kino-surface-hover: rgb(38 38 38 / 0.78);
+    --kino-border: rgb(255 255 255 / 0.1);
+    --kino-border-strong: rgb(255 255 255 / 0.18);
+
+    /* Accent */
+    --kino-accent: #ffce89;
+    --kino-accent-soft: rgb(255 206 137 / 0.1);
+    --kino-accent-border: rgb(255 206 137 / 0.28);
+
+    /* Text */
+    --kino-text: #ffffff;
+    --kino-text-card-title: rgb(255 255 255 / 0.89);
+    --kino-text-muted: rgb(255 255 255 / 0.5);
+    --kino-text-subtle: rgb(255 255 255 / 0.4);
+    --kino-text-placeholder: rgb(255 255 255 / 0.2);
+
+    /* Status */
+    --kino-success: #79e29b;
+    --kino-danger: #ff7b7b;
+
+    /* Typography */
+    --font-brand: "Alata", "Onest", system-ui, sans-serif;
+    --font-hero: "Instrument Serif", Georgia, serif;
+    --font-card-title: "Oswald", "Bahnschrift", "Arial Narrow", sans-serif;
+    --font-ui: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-badge: "Google Sans", "Onest", system-ui, sans-serif;
+    --font-mono: "Google Sans Code", "Cascadia Code", Consolas, monospace;
+
+    /* Radii */
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-pill: 999px;
+
+    /* Shadows */
+    --shadow-input: 0 0 14.9px 0 rgb(0 0 0 / 0.25);
+    --shadow-popover: 0 14px 40px rgb(0 0 0 / 0.65);
+
+    /* Smooth, Deliberate Motion System */
+    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-soft: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-gentle: cubic-bezier(0.4, 0, 0.2, 1);
+    --dur-fast: 0.3s;
+    --dur-med: 0.48s;
+    --dur-slow: 0.68s;
+    --dur-slower: 0.85s;
+
+    /* Layout metrics (1280x720 desktop frame — even widths avoid .5px subpixel text snapping) */
+    --sidebar-left: 24px;
+    --sidebar-top: 28px;
+    --sidebar-width: 204px;
+    --sidebar-collapsed-width: 44px;
+    --content-width: 816px;
+    --input-width: 574px;
+
+    /* Native browser controls */
+    accent-color: var(--kino-accent);
+  }
+}

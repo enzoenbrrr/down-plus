@@ -1,0 +1,17 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+release-upload/
+
+# Signing keys & local secrets (NEVER commit)
+*.key
+*.key.pub
+.env
+.env.*
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.log
