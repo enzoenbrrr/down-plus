@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,13 +11,8 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
-import {
-  AnimatePresence,
-  LazyMotion,
-  domAnimation,
-  m,
-  useReducedMotion,
-} from "motion/react";
+import gsap from "gsap";
+import { Flip } from "gsap/Flip";
 import { getInitialLanguage, useI18n } from "../i18n";
 import { TRANSLATIONS, type Translations } from "../i18n/translations";
 import {
@@ -44,6 +40,8 @@ import {
 import { isTauriRuntime, probeMedia, subscribeProbePartial } from "../utils/tauriBridge";
 import { SourceBadge } from "./SourceBadge";
 import { UiIcon } from "./UiIcon";
+
+gsap.registerPlugin(Flip);
 
 interface InputBarProps {
   mode: MediaMode;
@@ -568,7 +566,6 @@ export const InputBar = memo(function InputBar({
   onError,
 }: InputBarProps) {
   const { lang, t } = useI18n();
-  const prefersReducedMotion = useReducedMotion();
   const demoInit = useRef(getInitialBrowserDemoPreview());
   const [url, setUrl] = useState(() => demoInit.current?.url ?? "");
   const [probing, setProbing] = useState(() => demoInit.current?.probing ?? false);
@@ -677,11 +674,23 @@ export const InputBar = memo(function InputBar({
   }, []);
 
   const uid = useId().replace(/:/g, "");
+  const gooFilterId = `kino-goo-${uid}`;
   const qualityPopId = `pop-q-${uid}`;
   const fpsPopId = `pop-f-${uid}`;
   const formatPopId = `pop-fmt-${uid}`;
-  const gooFilterId = `goo-${uid}`;
   const destPopId = `pop-dest-${uid}`;
+
+  const stackRef = useRef<HTMLDivElement>(null);
+  const previewSlotRef = useRef<HTMLDivElement>(null);
+  const previewInnerRef = useRef<HTMLDivElement>(null);
+  const inputCardRef = useRef<HTMLFormElement>(null);
+  const gooStageRef = useRef<HTMLDivElement>(null);
+  const gooPreviewRef = useRef<HTMLDivElement>(null);
+  const gooBridgeRef = useRef<HTMLDivElement>(null);
+  const gooInputRef = useRef<HTMLDivElement>(null);
+  const liquidTlRef = useRef<gsap.core.Timeline | null>(null);
+  const didMountPreviewRef = useRef(false);
+  const prevShowPreviewRef = useRef(false);
 
   const isLocalMode = localFiles.length > 0;
   const hasAnyLocalVideo = useMemo(() => localFiles.some((f) => f.hasVideo), [localFiles]);
@@ -1270,473 +1279,732 @@ export const InputBar = memo(function InputBar({
         ? t.input.sendProbing
         : t.input.sendWaiting;
 
-  const isMultiLocalPreview =
-    activePreviewKind === "local" && activeLocalPreviewList.length > 1;
-  const hasRenderablePreview =
-    showPreview &&
-    Boolean(
-      (activePreviewKind === "local" && activeLocalPreviewList.length > 0) ||
-        (activePreviewKind === "error" && activeErrorPreview) ||
-        activePreviewKind === "local-skeleton" ||
-        (activePreviewKind === "url" && activeUrlPreview)
-    );
+  // Organic Dynamic-Island liquid dissociation & re-absorption (GSAP + GSAP Flip + SVG Gooey)
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    const previewSlot = previewSlotRef.current;
+    const previewInner = previewInnerRef.current;
+    const inputCard = inputCardRef.current;
+    const gooStage = gooStageRef.current;
+    const gooPreview = gooPreviewRef.current;
+    const gooBridge = gooBridgeRef.current;
+    const gooInput = gooInputRef.current;
+    if (
+      !stack ||
+      !previewSlot ||
+      !previewInner ||
+      !inputCard ||
+      !gooStage ||
+      !gooPreview ||
+      !gooBridge ||
+      !gooInput
+    ) {
+      return;
+    }
 
-  const islandInitial = prefersReducedMotion
-    ? { opacity: 0 }
-    : {
-        opacity: 0,
-        y: 64,
-        scaleX: 0.34,
-        scaleY: 0.32,
-        borderRadius: 44,
-      };
+    // Initial mount: snap to initial open/closed state without a startup flicker
+    if (!didMountPreviewRef.current) {
+      didMountPreviewRef.current = true;
+      prevShowPreviewRef.current = showPreview;
+      previewSlot.classList.toggle("is-open", showPreview);
+      gsap.set(gooStage, { autoAlpha: 0 });
+      gsap.set(previewInner, {
+        opacity: showPreview ? 1 : 0,
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+      });
+      return;
+    }
 
-  const islandAnimate = prefersReducedMotion
-    ? { opacity: 1 }
-    : {
-        opacity: [0, 1, 1, 1],
-        y: [64, 18, -3, 0],
-        // True water-drop squash & stretch: pulls tall & narrow while attached,
-        // snaps wide after meniscus breaks, then settles smoothly
-        scaleX: [0.34, 0.72, 1.025, 1],
-        scaleY: [0.32, 1.14, 0.965, 1],
-        borderRadius: [44, 28, 17, 16],
-      };
+    if (prevShowPreviewRef.current === showPreview) {
+      return;
+    }
+    prevShowPreviewRef.current = showPreview;
 
-  const islandTransition = prefersReducedMotion
-    ? { duration: 0.16 }
-    : {
-        duration: 0.68,
-        times: [0, 0.34, 0.72, 1],
-        ease: [
-          [0.22, 1, 0.36, 1] as const,
-          [0.32, 0.72, 0, 1] as const,
-          [0.22, 1, 0.36, 1] as const,
-        ],
-      };
+    if (liquidTlRef.current) {
+      liquidTlRef.current.kill();
+      liquidTlRef.current = null;
+    }
 
-  const islandExit = prefersReducedMotion
-    ? { opacity: 0, transition: { duration: 0.14 } }
-    : {
-        opacity: [1, 1, 0],
-        y: [0, 22, 62],
-        scaleX: [1, 0.66, 0.34],
-        scaleY: [1, 1.12, 0.32],
-        borderRadius: [16, 28, 44],
-        transition: {
-          duration: 0.44,
-          times: [0, 0.45, 1],
-          ease: [0.4, 0, 0.2, 1] as const,
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      previewSlot.classList.toggle("is-open", showPreview);
+      gsap.set(gooStage, { autoAlpha: 0 });
+      gsap.set(previewInner, { clearProps: "transform,borderRadius", opacity: showPreview ? 1 : 0 });
+      gsap.set(inputCard, { clearProps: "transform" });
+      return;
+    }
+
+    const heroTitle = stack.closest(".hero-center")?.querySelector<HTMLElement>(".hero-title") ?? null;
+    const flipTargets: HTMLElement[] = heroTitle ? [inputCard, heroTitle] : [inputCard];
+
+    const syncGooGeometry = () => {
+      const stackRect = stack.getBoundingClientRect();
+      const previewRect = previewSlot.getBoundingClientRect();
+      const inputRect = inputCard.getBoundingClientRect();
+      const previewTop = previewRect.top - stackRect.top;
+      const previewH = Math.max(58, previewRect.height);
+      const inputTop = inputRect.top - stackRect.top;
+      const inputH = Math.max(82, inputRect.height);
+      const bridgeWidth = Math.min(230, Math.max(130, stackRect.width * 0.4));
+
+      gsap.set(gooPreview, {
+        top: previewTop,
+        height: previewH,
+        left: 0,
+        right: 0,
+      });
+      gsap.set(gooInput, {
+        top: inputTop,
+        height: inputH,
+        left: 0,
+        right: 0,
+      });
+      gsap.set(gooBridge, {
+        top: inputTop - 18,
+        height: 40,
+        width: bridgeWidth,
+        left: "50%",
+        xPercent: -50,
+      });
+
+      return { previewH };
+    };
+
+    if (showPreview) {
+      // 1. Capture pre-expansion layout state for GSAP Flip
+      const flipState = Flip.getState(flipTargets);
+
+      // 2. Expand slot synchronously before browser paint and measure exact target rects
+      previewSlot.classList.add("is-open");
+      gsap.set(previewInner, { clearProps: "transform,borderRadius" });
+      const { previewH } = syncGooGeometry();
+
+      // 3. Glide hero title & input card smoothly into their centered resting spots via Flip
+      Flip.from(flipState, {
+        duration: 0.88,
+        ease: "power3.out",
+        simple: true,
+      });
+
+      // 4. Slow, luscious liquid emergence + concave meniscus stretch + droplet snap dissociation
+      const tl = gsap.timeline({
+        onComplete: () => {
+          gsap.set(gooStage, { autoAlpha: 0 });
+          gsap.set(previewInner, { clearProps: "transform,borderRadius" });
+          gsap.set(inputCard, { clearProps: "scaleY,scaleX" });
+          liquidTlRef.current = null;
         },
-      };
+      });
+      liquidTlRef.current = tl;
 
-  const contentMotionProps = prefersReducedMotion
-    ? {
-        initial: { opacity: 0 },
-        animate: { opacity: 1 },
-        exit: { opacity: 0 },
-        transition: { duration: 0.12 },
+      tl.set(gooStage, { autoAlpha: 0.94 })
+        .set(gooPreview, {
+          y: previewH + 24,
+          scaleX: 0.34,
+          scaleY: 0.42,
+          borderRadius: 32,
+          transformOrigin: "50% 100%",
+        })
+        .set(gooBridge, {
+          y: 14,
+          scaleX: 1.18,
+          scaleY: 0.48,
+          opacity: 1,
+          transformOrigin: "50% 100%",
+        })
+        .set(gooInput, {
+          y: 0,
+          scaleX: 1,
+          scaleY: 1,
+          transformOrigin: "50% 0%",
+        })
+        .set(previewInner, {
+          y: previewH + 18,
+          scaleX: 0.44,
+          scaleY: 0.5,
+          opacity: 0,
+          borderRadius: 28,
+          transformOrigin: "50% 100%",
+        })
+        // Phase 1: Droplet swells and rises smoothly out of the top of the input, pulling a concave liquid bridge
+        .to(
+          gooPreview,
+          {
+            y: 14,
+            scaleX: 0.72,
+            scaleY: 0.92,
+            borderRadius: 24,
+            duration: 0.42,
+            ease: "power2.out",
+          },
+          0
+        )
+        .to(
+          gooBridge,
+          {
+            y: -4,
+            scaleX: 0.62,
+            scaleY: 1.55,
+            duration: 0.4,
+            ease: "power2.out",
+          },
+          0
+        )
+        .to(
+          gooInput,
+          {
+            scaleY: 1.024,
+            y: -1.5,
+            duration: 0.3,
+            ease: "power2.out",
+          },
+          0
+        )
+        .to(
+          previewInner,
+          {
+            y: 12,
+            scaleX: 0.75,
+            scaleY: 0.92,
+            borderRadius: 22,
+            duration: 0.42,
+            ease: "power2.out",
+          },
+          0
+        )
+        // Phase 2: Meniscus neck thins like surface tension and snaps cleanly into two independent bubbles
+        .to(
+          gooBridge,
+          {
+            scaleX: 0.04,
+            scaleY: 1.95,
+            y: -13,
+            opacity: 0,
+            duration: 0.28,
+            ease: "power3.in",
+          },
+          0.34
+        )
+        .to(
+          gooInput,
+          {
+            scaleY: 1,
+            y: 0,
+            duration: 0.56,
+            ease: "elastic.out(1, 0.62)",
+          },
+          0.38
+        )
+        .to(
+          previewInner,
+          {
+            opacity: 1,
+            duration: 0.32,
+            ease: "power2.out",
+          },
+          0.28
+        )
+        // Phase 3: Elastic Dynamic-Island settle & crossfade to crisp glassmorphism
+        .to(
+          gooPreview,
+          {
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            borderRadius: 16,
+            duration: 0.66,
+            ease: "elastic.out(1, 0.74)",
+          },
+          0.4
+        )
+        .to(
+          previewInner,
+          {
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            borderRadius: 16,
+            duration: 0.66,
+            ease: "elastic.out(1, 0.74)",
+          },
+          0.4
+        )
+        .to(
+          gooStage,
+          {
+            autoAlpha: 0,
+            duration: 0.36,
+            ease: "power2.out",
+          },
+          0.62
+        );
+    } else {
+      // Closing: preview droplet contracts, reconnects liquid neck, and re-absorbs into input
+      const { previewH } = syncGooGeometry();
+
+      const tl = gsap.timeline({
+        onComplete: () => {
+          gsap.set(gooStage, { autoAlpha: 0 });
+          gsap.set(previewInner, { clearProps: "transform,borderRadius", opacity: 0 });
+          gsap.set(inputCard, { clearProps: "scaleY,scaleX" });
+          liquidTlRef.current = null;
+        },
+      });
+      liquidTlRef.current = tl;
+
+      tl.set(gooPreview, {
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+        borderRadius: 16,
+        transformOrigin: "50% 100%",
+      })
+        .set(gooBridge, {
+          y: -10,
+          scaleX: 0.08,
+          scaleY: 1.5,
+          opacity: 0,
+          transformOrigin: "50% 100%",
+        })
+        .set(gooInput, {
+          y: 0,
+          scaleX: 1,
+          scaleY: 1,
+          transformOrigin: "50% 0%",
+        })
+        .to(gooStage, { autoAlpha: 0.9, duration: 0.12, ease: "power1.out" }, 0)
+        .to(
+          previewInner,
+          {
+            opacity: 0,
+            duration: 0.18,
+            ease: "power2.in",
+          },
+          0
+        )
+        .to(
+          previewInner,
+          {
+            y: previewH + 18,
+            scaleX: 0.42,
+            scaleY: 0.48,
+            borderRadius: 28,
+            duration: 0.42,
+            ease: "power3.in",
+          },
+          0
+        )
+        .to(
+          gooPreview,
+          {
+            y: previewH + 22,
+            scaleX: 0.36,
+            scaleY: 0.44,
+            borderRadius: 32,
+            duration: 0.44,
+            ease: "power3.in",
+          },
+          0
+        )
+        .to(
+          gooBridge,
+          {
+            opacity: 1,
+            scaleX: 0.86,
+            scaleY: 1.45,
+            y: -2,
+            duration: 0.16,
+            ease: "power2.out",
+          },
+          0.14
+        )
+        .to(
+          gooBridge,
+          {
+            scaleX: 1.18,
+            scaleY: 0.45,
+            y: 14,
+            opacity: 0,
+            duration: 0.16,
+            ease: "power2.in",
+          },
+          0.29
+        )
+        .to(
+          gooInput,
+          {
+            scaleY: 0.978,
+            y: 1.5,
+            duration: 0.14,
+            ease: "power2.out",
+          },
+          0.31
+        )
+        .add(() => {
+          const flipState = Flip.getState(flipTargets);
+          previewSlot.classList.remove("is-open");
+          Flip.from(flipState, {
+            duration: 0.62,
+            ease: "power3.out",
+            simple: true,
+          });
+        }, 0.43)
+        .to(
+          gooStage,
+          {
+            autoAlpha: 0,
+            duration: 0.18,
+            ease: "power2.out",
+          },
+          0.42
+        )
+        .fromTo(
+          inputCard,
+          { scaleY: 0.984, transformOrigin: "50% 0%" },
+          { scaleY: 1, duration: 0.48, ease: "elastic.out(1, 0.7)" },
+          0.43
+        );
+    }
+
+    return () => {
+      if (liquidTlRef.current) {
+        liquidTlRef.current.kill();
+        liquidTlRef.current = null;
       }
-    : {
-        initial: { opacity: 0, y: 8, filter: "blur(5px)" },
-        animate: { opacity: 1, y: 0, filter: "blur(0px)" },
-        exit: { opacity: 0, y: 6, filter: "blur(4px)", transition: { duration: 0.12 } },
-        transition: { duration: 0.36, delay: 0.14, ease: [0.22, 1, 0.36, 1] as const },
-      };
+    };
+  }, [showPreview]);
 
   return (
-    <div className="kino-input-stack">
+    <div ref={stackRef} className="kino-input-stack">
+      <svg className="kino-gooey-defs" aria-hidden="true" focusable="false">
+        <defs>
+          <filter
+            id={gooFilterId}
+            x="-12%"
+            y="-45%"
+            width="124%"
+            height="190%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feGaussianBlur in="SourceGraphic" stdDeviation="13" result="blur" />
+            <feColorMatrix
+              in="blur"
+              mode="matrix"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 28 -12"
+              result="goo"
+            />
+          </filter>
+        </defs>
+      </svg>
+
       <div
-        className={`kino-preview-island-anchor ${hasRenderablePreview ? "is-open" : ""} ${isMultiLocalPreview ? "is-multi" : ""}`}
+        ref={gooStageRef}
+        className={`kino-gooey-stage ${showErrorPreview ? "is-error" : ""}`}
+        style={{ filter: `url(#${gooFilterId})` }}
+        aria-hidden="true"
       >
-        <LazyMotion features={domAnimation}>
-          {/* Real SVG Metaball / Gooey liquid bridge that stretches and snaps as the drop detaches */}
-          {!prefersReducedMotion && (
-            <AnimatePresence>
-              {hasRenderablePreview && (
-                <m.svg
-                  key="liquid-bridge"
-                  className="kino-liquid-bridge"
-                  viewBox="0 0 360 110"
-                  preserveAspectRatio="none"
-                  aria-hidden="true"
-                  initial={{ opacity: 0 }}
-                  animate={{
-                    opacity: [0, 0.68, 0.58, 0],
-                    transition: { duration: 0.62, times: [0, 0.16, 0.54, 1], ease: "easeOut" },
-                  }}
-                  exit={{
-                    opacity: [0, 0.65, 0.5, 0],
-                    transition: { duration: 0.44, times: [0, 0.28, 0.74, 1], ease: "easeInOut" },
-                  }}
+        <div ref={gooPreviewRef} className="kino-goo-blob kino-goo-preview" />
+        <div ref={gooBridgeRef} className="kino-goo-blob kino-goo-bridge" />
+        <div ref={gooInputRef} className="kino-goo-blob kino-goo-input" />
+      </div>
+
+      <div
+        ref={previewSlotRef}
+        className="kino-preview-slot"
+        aria-hidden={!showPreview}
+        {...(!showPreview ? ({ inert: "" } as Record<string, string>) : {})}
+      >
+        <div ref={previewInnerRef} className="kino-preview-slot-inner">
+          {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
+            <div className="kino-preview-card" aria-live="polite">
+              <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
+                {singleLocalFile.thumbnail && !previewImgErr ? (
+                  <img
+                    src={singleLocalFile.thumbnail}
+                    alt=""
+                    className="kino-preview-thumb-img"
+                    onError={() => setPreviewImgErr(true)}
+                  />
+                ) : (
+                  <div className="kino-preview-thumb-fallback" aria-hidden="true">
+                    {singleLocalFile.sourceExt}
+                  </div>
+                )}
+              </div>
+
+              <div className="kino-preview-info">
+                <p className="kino-preview-title" title={singleLocalFile.fileName}>
+                  {singleLocalFile.title}
+                </p>
+                <div className="kino-preview-meta">
+                  {singleLocalMeta.duration && (
+                    <span className="kino-preview-meta-item">
+                      <UiIcon name="clock" size={12} />
+                      <span>{singleLocalMeta.duration}</span>
+                    </span>
+                  )}
+                  <span className="kino-preview-meta-text" title={singleLocalFile.path}>
+                    {singleLocalMeta.detail}
+                  </span>
+                </div>
+              </div>
+
+              <div className="kino-preview-right">
+                <SourceBadge
+                  url={singleLocalFile.path}
+                  extractor="Convertisseur"
+                  showLabel={false}
+                />
+                <button
+                  type="button"
+                  className="kino-preview-clear"
+                  tabIndex={showPreview ? 0 : -1}
+                  onClick={clearInputAndPreview}
+                  title={t.input.clearSelection}
+                  aria-label={t.input.removeFileAria}
                 >
-                  <defs>
-                    <filter id={gooFilterId} x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="blur" />
-                      <feColorMatrix
-                        in="blur"
-                        mode="matrix"
-                        values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
-                        result="goo"
-                      />
-                    </filter>
-                    {/* Solid alpha inside the metaball filter so the threshold forms a true concave neck;
-                        overall glass translucency is controlled on the outer <m.svg> opacity. */}
-                    <linearGradient id={`${gooFilterId}-grad`} x1="0" y1="1" x2="0" y2="0">
-                      <stop offset="0%" stopColor="#2b2926" />
-                      <stop offset="50%" stopColor="#3c342a" />
-                      <stop offset="100%" stopColor="#2d2b28" />
-                    </linearGradient>
-                  </defs>
-                  <g filter={`url(#${gooFilterId})`}>
-                    {/* Liquid surface anchored inside the top edge of the input bar */}
-                    <rect
-                      x="70"
-                      y="72"
-                      width="220"
-                      height="30"
-                      rx="15"
-                      fill={`url(#${gooFilterId}-grad)`}
-                    />
-                    {/* Detaching water droplet that rises from inside the input, stretches a concave neck, and snaps */}
-                    <m.rect
-                      rx="18"
-                      fill={`url(#${gooFilterId}-grad)`}
-                      initial={{ x: 132, y: 72, width: 96, height: 28 }}
-                      animate={{
-                        x: [132, 118, 60],
-                        y: [72, 42, 12],
-                        width: [96, 124, 240],
-                        height: [28, 36, 30],
-                        transition: {
-                          duration: 0.54,
-                          times: [0, 0.44, 1],
-                          ease: [0.22, 1, 0.36, 1],
-                        },
-                      }}
-                      exit={{
-                        x: [60, 120, 136],
-                        y: [12, 44, 74],
-                        width: [240, 120, 88],
-                        height: [30, 34, 24],
-                        transition: {
-                          duration: 0.42,
-                          times: [0, 0.5, 1],
-                          ease: [0.4, 0, 0.2, 1],
-                        },
-                      }}
-                    />
-                  </g>
-                </m.svg>
-              )}
-            </AnimatePresence>
+                  <UiIcon name="cross-small" size={14} />
+                </button>
+              </div>
+            </div>
           )}
 
-          <AnimatePresence>
-            {hasRenderablePreview && (
-              <m.div
-                key="preview-island"
-                className="kino-preview-island"
-                initial={islandInitial}
-                animate={islandAnimate}
-                exit={islandExit}
-                transition={islandTransition}
-                style={{ transformOrigin: "50% 100%" }}
-              >
-                {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
-                  <div className="kino-preview-card" aria-live="polite">
-                    <m.div className="kino-preview-card-content" {...contentMotionProps}>
-                    <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
-                      {singleLocalFile.thumbnail && !previewImgErr ? (
-                        <img
-                          src={singleLocalFile.thumbnail}
-                          alt=""
-                          className="kino-preview-thumb-img"
-                          onError={() => setPreviewImgErr(true)}
-                        />
-                      ) : (
-                        <div className="kino-preview-thumb-fallback" aria-hidden="true">
-                          {singleLocalFile.sourceExt}
-                        </div>
-                      )}
-                    </div>
+          {activePreviewKind === "local" && activeLocalPreviewList.length > 1 && (
+            <div className="kino-preview-card is-multi" aria-live="polite">
+              <div className="kino-preview-multi-head">
+                <div className="kino-preview-multi-title">
+                  <SourceBadge
+                    url={activeLocalPreviewList[0].path}
+                    extractor="Convertisseur"
+                    showLabel={false}
+                  />
+                  <span>{t.input.multiSelectedCount(activeLocalPreviewList.length)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="kino-preview-clear"
+                  tabIndex={showPreview ? 0 : -1}
+                  onClick={clearInputAndPreview}
+                  title={t.input.removeAllFiles}
+                  aria-label={t.input.removeAllFiles}
+                >
+                  <UiIcon name="cross-small" size={14} />
+                </button>
+              </div>
 
-                    <div className="kino-preview-info">
-                      <p className="kino-preview-title" title={singleLocalFile.fileName}>
-                        {singleLocalFile.title}
-                      </p>
-                      <div className="kino-preview-meta">
-                        {singleLocalMeta.duration && (
-                          <span className="kino-preview-meta-item">
-                            <UiIcon name="clock" size={12} />
-                            <span>{singleLocalMeta.duration}</span>
+              <ul
+                className="kino-preview-multi-list kino-scroll"
+                data-lenis-prevent
+                aria-label={t.input.selectedFilesAria}
+              >
+                {activeLocalPreviewList.map((file) => {
+                  const info = buildLocalFileMetaParts(file, lang);
+                  return (
+                    <li key={file.path} className="kino-preview-multi-row">
+                      <div className="kino-preview-mini-thumb">
+                        {file.thumbnail ? (
+                          <img src={file.thumbnail} alt="" className="kino-preview-thumb-img" />
+                        ) : (
+                          <span className="kino-preview-mini-ext" aria-hidden="true">
+                            {file.sourceExt}
                           </span>
                         )}
-                        <span className="kino-preview-meta-text" title={singleLocalFile.path}>
-                          {singleLocalMeta.detail}
+                      </div>
+                      <div className="kino-preview-multi-info">
+                        <span className="kino-preview-multi-name" title={file.fileName}>
+                          {file.title}
+                        </span>
+                        <span className="kino-preview-multi-meta">
+                          {info.duration ? `${info.duration} · ${info.detail}` : info.detail}
                         </span>
                       </div>
-                    </div>
-
-                    <div className="kino-preview-right">
-                      <SourceBadge
-                        url={singleLocalFile.path}
-                        extractor="Convertisseur"
-                        showLabel={false}
-                      />
                       <button
                         type="button"
                         className="kino-preview-clear"
-                        onClick={clearInputAndPreview}
-                        title={t.input.clearSelection}
-                        aria-label={t.input.removeFileAria}
+                        tabIndex={showPreview ? 0 : -1}
+                        onClick={() => onRemoveLocalFile(file.path)}
+                        title={t.input.removeFileTooltip(file.fileName)}
+                        aria-label={t.input.removeFileTooltip(file.fileName)}
                       >
                         <UiIcon name="cross-small" size={14} />
                       </button>
-                    </div>
-                  </m.div>
-                </div>
-              )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
-              {activePreviewKind === "local" && activeLocalPreviewList.length > 1 && (
-                <div className="kino-preview-card is-multi" aria-live="polite">
-                  <m.div className="kino-preview-card-content is-multi" {...contentMotionProps}>
-                    <div className="kino-preview-multi-head">
-                      <div className="kino-preview-multi-title">
-                        <SourceBadge
-                          url={activeLocalPreviewList[0].path}
-                          extractor="Convertisseur"
-                          showLabel={false}
-                        />
-                        <span>{t.input.multiSelectedCount(activeLocalPreviewList.length)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="kino-preview-clear"
-                        onClick={clearInputAndPreview}
-                        title={t.input.removeAllFiles}
-                        aria-label={t.input.removeAllFiles}
-                      >
-                        <UiIcon name="cross-small" size={14} />
-                      </button>
-                    </div>
+          {activePreviewKind === "error" && activeErrorPreview && (
+            <div className="kino-preview-card is-error" role="alert" aria-live="assertive">
+              <div className="kino-preview-error-icon" aria-hidden="true">
+                <UiIcon name="exclamation" size={16} />
+              </div>
 
-                    <ul
-                      className="kino-preview-multi-list kino-scroll"
-                      data-lenis-prevent
-                      aria-label={t.input.selectedFilesAria}
-                    >
-                      {activeLocalPreviewList.map((file) => {
-                        const info = buildLocalFileMetaParts(file, lang);
-                        return (
-                          <li key={file.path} className="kino-preview-multi-row">
-                            <div className="kino-preview-mini-thumb">
-                              {file.thumbnail ? (
-                                <img src={file.thumbnail} alt="" className="kino-preview-thumb-img" />
-                              ) : (
-                                <span className="kino-preview-mini-ext" aria-hidden="true">
-                                  {file.sourceExt}
-                                </span>
-                              )}
-                            </div>
-                            <div className="kino-preview-multi-info">
-                              <span className="kino-preview-multi-name" title={file.fileName}>
-                                {file.title}
-                              </span>
-                              <span className="kino-preview-multi-meta">
-                                {info.duration ? `${info.duration} · ${info.detail}` : info.detail}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              className="kino-preview-clear"
-                              onClick={() => onRemoveLocalFile(file.path)}
-                              title={t.input.removeFileTooltip(file.fileName)}
-                              aria-label={t.input.removeFileTooltip(file.fileName)}
-                            >
-                              <UiIcon name="cross-small" size={14} />
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </m.div>
-                </div>
-              )}
+              <div className="kino-preview-info">
+                <p className="kino-preview-title is-error">{activeErrorPreview.title}</p>
+                <p className="kino-preview-error-desc" title={activeErrorPreview.raw}>
+                  {activeErrorPreview.message}
+                </p>
+              </div>
 
-              {activePreviewKind === "error" && activeErrorPreview && (
-                <div className="kino-preview-card is-error" role="alert" aria-live="assertive">
-                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
-                    <div className="kino-preview-error-icon" aria-hidden="true">
-                      <UiIcon name="exclamation" size={16} />
-                    </div>
-
-                    <div className="kino-preview-info">
-                      <p className="kino-preview-title is-error">{activeErrorPreview.title}</p>
-                      <p className="kino-preview-error-desc" title={activeErrorPreview.raw}>
-                        {activeErrorPreview.message}
-                      </p>
-                    </div>
-
-                    <div className="kino-preview-right">
-                      {isValidProbeableUrl(trimmed) && (
-                        <button
-                          type="button"
-                          className="kino-preview-retry"
-                          onClick={() => runAutoProbe(trimmed).catch(() => {})}
-                          title={t.input.retryLinkTitle}
-                        >
-                          {t.input.retry}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="kino-preview-clear"
-                        onClick={clearInputAndPreview}
-                        title={t.input.clearLinkAria}
-                        aria-label={t.input.clearErrorAria}
-                      >
-                        <UiIcon name="cross-small" size={14} />
-                      </button>
-                    </div>
-                  </m.div>
-                </div>
-              )}
-
-              {activePreviewKind === "local-skeleton" && (
-                <div
-                  className="kino-preview-card is-probing"
-                  aria-live="polite"
-                  aria-busy="true"
-                  aria-label={t.input.probeProgressAria}
+              <div className="kino-preview-right">
+                {isValidProbeableUrl(trimmed) && (
+                  <button
+                    type="button"
+                    className="kino-preview-retry"
+                    tabIndex={showPreview ? 0 : -1}
+                    onClick={() => runAutoProbe(trimmed).catch(() => {})}
+                    title={t.input.retryLinkTitle}
+                  >
+                    {t.input.retry}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="kino-preview-clear"
+                  tabIndex={showPreview ? 0 : -1}
+                  onClick={clearInputAndPreview}
+                  title={t.input.clearLinkAria}
+                  aria-label={t.input.clearErrorAria}
                 >
-                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
-                    <div className="kino-preview-thumb is-landscape">
+                  <UiIcon name="cross-small" size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activePreviewKind === "local-skeleton" && (
+            <div
+              className="kino-preview-card is-probing"
+              aria-live="polite"
+              aria-busy="true"
+              aria-label={t.input.probeProgressAria}
+            >
+              <div className="kino-preview-thumb is-landscape">
+                <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+              </div>
+
+              <div className="kino-preview-info">
+                <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                <div className="kino-preview-meta">
+                  <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                  <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                  <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
+                </div>
+              </div>
+
+              <div className="kino-preview-right">
+                <SourceBadge url="local" extractor="Convertisseur" showLabel={false} />
+              </div>
+            </div>
+          )}
+
+          {activePreviewKind === "url" && activeUrlPreview && (
+            <div
+              className={`kino-preview-card ${activeUrlPreview.probing ? "is-probing" : ""}`}
+              aria-live="polite"
+              aria-busy={activeUrlPreview.probing || undefined}
+            >
+              <div className={`kino-preview-thumb ${previewThumbVariant}`}>
+                {activeUrlPreview.thumbnail && !previewImgErr ? (
+                  <>
+                    {!previewImgLoaded && (
                       <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                    </div>
+                    )}
+                    <img
+                      src={activeUrlPreview.thumbnail}
+                      alt=""
+                      className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
+                      onLoad={() => setPreviewImgLoaded(true)}
+                      onError={() => setPreviewImgErr(true)}
+                    />
+                  </>
+                ) : activeUrlPreview.probing ? (
+                  <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                ) : (
+                  <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
+                    {activeUrlPreview.extractor || t.input.mediaFallback}
+                  </div>
+                )}
+              </div>
 
-                    <div className="kino-preview-info">
-                      <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                      <div className="kino-preview-meta">
-                        <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                        <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                        <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
-                      </div>
-                    </div>
+              <div className="kino-preview-info">
+                {activeUrlPreview.title ? (
+                  <p
+                    className="kino-preview-title kino-field-reveal"
+                    title={activeUrlPreview.title}
+                  >
+                    {activeUrlPreview.title}
+                  </p>
+                ) : (
+                  <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                )}
 
-                    <div className="kino-preview-right">
-                      <SourceBadge url="local" extractor="Convertisseur" showLabel={false} />
-                    </div>
-                  </m.div>
+                <div className="kino-preview-meta">
+                  {previewDuration ? (
+                    <span className="kino-preview-meta-item kino-field-reveal">
+                      <UiIcon name="clock" size={12} />
+                      <span>{previewDuration}</span>
+                    </span>
+                  ) : activeUrlPreview.probing ? (
+                    <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                  ) : null}
+
+                  {previewSizeLabel ? (
+                    <span className="kino-preview-meta-item kino-field-reveal">
+                      <UiIcon name="disk" size={11} />
+                      <span>{previewSizeLabel}</span>
+                    </span>
+                  ) : activeUrlPreview.probing ? (
+                    <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                  ) : null}
+
+                  {activeUrlPreview.uploader ? (
+                    <span
+                      className="kino-preview-meta-text kino-field-reveal"
+                      title={activeUrlPreview.uploader}
+                    >
+                      {activeUrlPreview.uploader}
+                    </span>
+                  ) : activeUrlPreview.releaseYear ? (
+                    <span className="kino-preview-meta-item kino-field-reveal">
+                      <UiIcon name="calendar" size={12} />
+                      <span>{activeUrlPreview.releaseYear}</span>
+                    </span>
+                  ) : activeUrlPreview.probing ? (
+                    <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
+                  ) : null}
                 </div>
-              )}
+              </div>
 
-              {activePreviewKind === "url" && activeUrlPreview && (
-                <div
-                  className={`kino-preview-card ${activeUrlPreview.probing ? "is-probing" : ""}`}
-                  aria-live="polite"
-                  aria-busy={activeUrlPreview.probing || undefined}
+              <div className="kino-preview-right">
+                <SourceBadge
+                  url={activeUrlPreview.url}
+                  extractor={activeUrlPreview.extractor}
+                  referer={activeUrlPreview.referer}
+                  showLabel={false}
+                />
+                <button
+                  type="button"
+                  className="kino-preview-clear"
+                  tabIndex={showPreview ? 0 : -1}
+                  onClick={clearInputAndPreview}
+                  title={t.input.clearSelection}
+                  aria-label={t.input.clearLinkAria}
                 >
-                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
-                    <div className={`kino-preview-thumb ${previewThumbVariant}`}>
-                      {activeUrlPreview.thumbnail && !previewImgErr ? (
-                        <>
-                          {!previewImgLoaded && (
-                            <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                          )}
-                          <img
-                            src={activeUrlPreview.thumbnail}
-                            alt=""
-                            className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
-                            onLoad={() => setPreviewImgLoaded(true)}
-                            onError={() => setPreviewImgErr(true)}
-                          />
-                        </>
-                      ) : activeUrlPreview.probing ? (
-                        <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                      ) : (
-                        <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
-                          {activeUrlPreview.extractor || t.input.mediaFallback}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="kino-preview-info">
-                      {activeUrlPreview.title ? (
-                        <p
-                          className="kino-preview-title kino-field-reveal"
-                          title={activeUrlPreview.title}
-                        >
-                          {activeUrlPreview.title}
-                        </p>
-                      ) : (
-                        <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                      )}
-
-                      <div className="kino-preview-meta">
-                        {previewDuration ? (
-                          <span className="kino-preview-meta-item kino-field-reveal">
-                            <UiIcon name="clock" size={12} />
-                            <span>{previewDuration}</span>
-                          </span>
-                        ) : activeUrlPreview.probing ? (
-                          <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                        ) : null}
-
-                        {previewSizeLabel ? (
-                          <span className="kino-preview-meta-item kino-field-reveal">
-                            <UiIcon name="disk" size={11} />
-                            <span>{previewSizeLabel}</span>
-                          </span>
-                        ) : activeUrlPreview.probing ? (
-                          <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                        ) : null}
-
-                        {activeUrlPreview.uploader ? (
-                          <span
-                            className="kino-preview-meta-text kino-field-reveal"
-                            title={activeUrlPreview.uploader}
-                          >
-                            {activeUrlPreview.uploader}
-                          </span>
-                        ) : activeUrlPreview.releaseYear ? (
-                          <span className="kino-preview-meta-item kino-field-reveal">
-                            <UiIcon name="calendar" size={12} />
-                            <span>{activeUrlPreview.releaseYear}</span>
-                          </span>
-                        ) : activeUrlPreview.probing ? (
-                          <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="kino-preview-right">
-                      <SourceBadge
-                        url={activeUrlPreview.url}
-                        extractor={activeUrlPreview.extractor}
-                        referer={activeUrlPreview.referer}
-                        showLabel={false}
-                      />
-                      <button
-                        type="button"
-                        className="kino-preview-clear"
-                        onClick={clearInputAndPreview}
-                        title={t.input.clearSelection}
-                        aria-label={t.input.clearLinkAria}
-                      >
-                        <UiIcon name="cross-small" size={14} />
-                      </button>
-                    </div>
-                  </m.div>
-                </div>
-              )}
-              </m.div>
-            )}
-          </AnimatePresence>
-        </LazyMotion>
+                  <UiIcon name="cross-small" size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <form
+        ref={inputCardRef}
         className={`kino-input-card ${isBusy ? "is-probing" : ""} ${hasReadySubmission ? "is-ready" : ""} ${showErrorPreview ? "is-error" : ""} ${dragActive ? "is-drag-active" : ""}`}
         onSubmit={handleFormSubmit}
         noValidate

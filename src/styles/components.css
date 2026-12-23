@@ -621,15 +621,6 @@
     text-align: center;
     letter-spacing: 0.005em;
     text-shadow: 0 8px 32px rgb(0 0 0 / 0.6);
-    transition: transform 0.64s cubic-bezier(0.22, 1.06, 0.36, 1);
-  }
-
-  .hero-center:has(.kino-preview-island-anchor.is-open) .hero-title {
-    transform: translate3d(0, -64px, 0);
-  }
-
-  .hero-center:has(.kino-preview-island-anchor.is-open.is-multi) .hero-title {
-    transform: translate3d(0, -124px, 0);
   }
 
   /* Instrument Serif is Latin-only: provide an editorial Cyrillic serif fallback for Russian */
@@ -754,7 +745,7 @@
   }
 
   /* ==========================================================================
-     Input Stack & Dynamic Island Spring Preview Bubble Above Input
+     Input Stack & Liquid Gooey Dynamic-Island Preview Card Above Input
      ========================================================================== */
   .kino-input-stack {
     position: relative;
@@ -766,65 +757,83 @@
     transition: inline-size var(--dur-slow) var(--ease-soft);
   }
 
-  .kino-preview-island-anchor {
+  .kino-gooey-defs {
     position: absolute;
-    inset-block-end: calc(100% + 10px);
-    inset-inline: 0;
-    z-index: 1;
+    inline-size: 0;
+    block-size: 0;
+    overflow: hidden;
     pointer-events: none;
   }
 
-  /* SVG metaball meniscus spanning from the top edge of the input to the bottom of the bubble */
-  .kino-liquid-bridge {
+  /* Liquid SVG Gooey separation layer — active only during open/close transitions
+     so settled glassmorphism cards keep razor-sharp text and true backdrop-filter */
+  .kino-gooey-stage {
     position: absolute;
-    inset-block-end: -34px;
-    inset-inline-start: 50%;
-    transform: translateX(-50%);
-    inline-size: min(360px, 82%);
-    block-size: 110px;
-    z-index: 0;
+    inset: 0;
+    z-index: 1;
     pointer-events: none;
     overflow: visible;
+    opacity: 0;
+    visibility: hidden;
   }
 
-  .kino-preview-island {
+  .kino-goo-blob {
+    position: absolute;
+    border-radius: var(--radius-lg);
+    background-color: rgb(42 39 35);
+    will-change: transform;
+  }
+
+  .kino-goo-bridge {
+    border-radius: 999px;
+    background-color: rgb(46 42 37);
+  }
+
+  .kino-gooey-stage.is-error .kino-goo-preview,
+  .kino-gooey-stage.is-error .kino-goo-bridge {
+    background-color: rgb(52 26 29);
+  }
+
+  .kino-preview-slot {
     position: relative;
-    z-index: 1;
-    inline-size: 100%;
-    overflow: hidden;
+    z-index: 2;
+    display: none;
+    margin-block-end: 0;
+    pointer-events: none;
+  }
+
+  .kino-preview-slot.is-open {
+    display: block;
+    margin-block-end: 12px;
     pointer-events: auto;
+  }
+
+  .kino-preview-slot-inner {
+    overflow: visible;
+    min-block-size: 0;
+    border-radius: var(--radius-lg);
     box-shadow: 0 14px 40px rgb(0 0 0 / 0.44);
-    will-change: transform, opacity, border-radius;
+    will-change: transform, opacity;
   }
 
   .kino-preview-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
     inline-size: 100%;
     box-sizing: border-box;
     padding: 12px 14px;
-    border-radius: inherit;
+    border-radius: var(--radius-lg);
     background-color: rgb(20 20 20 / 0.42);
     background-clip: padding-box;
     backdrop-filter: blur(26px) saturate(165%);
     -webkit-backdrop-filter: blur(26px) saturate(165%);
     border: 1px solid rgb(255 255 255 / 0.08);
-    overflow: hidden;
+    overflow: clip;
+    clip-path: inset(0 round var(--radius-lg));
     transition:
       border-color var(--dur-med) var(--ease-smooth),
       background-color var(--dur-med) var(--ease-smooth);
-  }
-
-  .kino-preview-card-content {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    inline-size: 100%;
-    min-inline-size: 0;
-  }
-
-  .kino-preview-card-content.is-multi {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
   }
 
   .kino-preview-card:hover {
@@ -1152,6 +1161,9 @@
 
   /* Multi-file preview stack inside the exact same preview card */
   .kino-preview-card.is-multi {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
     padding: 10px 12px;
   }
 
@@ -1243,7 +1255,7 @@
      ========================================================================== */
   .kino-input-card {
     position: relative;
-    z-index: 2;
+    z-index: 3;
     overflow: hidden;
     inline-size: 100%;
     box-sizing: border-box;
@@ -3573,6 +3585,7 @@
 
     .kino-brand,
     .kino-nav-label,
+    .kino-preview-slot,
     .download-card:hover,
     .download-card.is-menu-open {
       transform: none;
