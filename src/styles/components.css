@@ -647,7 +647,7 @@
 
     /* Keep opacity at 1 on the blurred glass card itself so Chromium renders backdrop-filter
        continuously from frame 0 without popping in at animation end */
-    .hero-home .kino-input-card {
+    .hero-home .kino-input-stack {
       animation: kino-glass-rise var(--dur-slower) var(--ease-smooth) both;
     }
 
@@ -745,10 +745,9 @@
   }
 
   /* ==========================================================================
-     Input Stack & Liquid Gooey Dynamic-Island Preview Card Above Input
+     Input Stack & Liquid-Gooey Preloaded Media Preview Card Above Input
      ========================================================================== */
   .kino-input-stack {
-    position: relative;
     inline-size: min(var(--input-width), calc(100vw - var(--content-pad-start) - var(--content-pad-end)));
     min-inline-size: 320px;
     display: flex;
@@ -757,78 +756,81 @@
     transition: inline-size var(--dur-slow) var(--ease-soft);
   }
 
-  .kino-gooey-defs {
-    position: absolute;
-    inline-size: 0;
-    block-size: 0;
-    overflow: hidden;
-    pointer-events: none;
+  .kino-goo-group {
+    position: relative;
+    inline-size: 100%;
+    display: flex;
+    flex-direction: column;
   }
 
-  /* Dual-layer liquid SVG Gooey separation — active only during the brief merged-neck phase:
-     - is-fill (z-index 0) bridges the concave neck behind the cards
-     - is-stroke (z-index 4) draws a razor-sharp 1px continuous outline in front (transparent inside!)
-     Both real cards KEEP their backdrop-filter blur and smoked glass fill on every single frame! */
-  .kino-gooey-stage {
+  /* Hide raw opaque white liquid-gooey source SVG from painting directly while keeping
+     its filtered <g id="...-sil"> intact as the <use> target for mask & border layers */
+  .kino-goo-group > svg[data-gooey-svg] {
+    opacity: 0;
+  }
+
+  .kino-goo-glass-surface {
     position: absolute;
     inset: 0;
-    pointer-events: none;
-    overflow: visible;
-    opacity: 0;
-    visibility: hidden;
-  }
-
-  .kino-gooey-stage.is-fill {
     z-index: 0;
+    pointer-events: none;
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    transition: background-color var(--dur-med) var(--ease-smooth);
   }
 
-  .kino-gooey-stage.is-stroke {
-    z-index: 4;
-  }
-
-  .kino-goo-blob {
+  .kino-goo-border-svg {
     position: absolute;
-    border-radius: var(--radius-lg);
-    background-color: #ffffff;
-    will-change: transform;
-  }
-
-  .kino-goo-bridge {
-    border-radius: 999px;
-  }
-
-  /* While merged, hide only the cards' own seam border (and preview shadow) so the unified 1px
-     gooey outline wraps both shapes seamlessly while backdrop-filter blur stays 100% live! */
-  .kino-input-stack.is-liquid-merged .kino-preview-slot-inner {
-    box-shadow: none;
-  }
-
-  .kino-input-stack.is-liquid-merged .kino-preview-card,
-  .kino-input-stack.is-liquid-merged .kino-input-card {
-    border-color: transparent;
-    transition: none;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 1;
   }
 
   .kino-preview-slot {
     position: relative;
     z-index: 2;
-    display: none;
+    display: grid;
+    grid-template-rows: 0fr;
     margin-block-end: 0;
     pointer-events: none;
+    transition:
+      grid-template-rows 0.74s cubic-bezier(0.32, 0.08, 0.2, 1),
+      margin-block-end 0.74s cubic-bezier(0.32, 0.08, 0.2, 1);
   }
 
   .kino-preview-slot.is-open {
-    display: block;
-    margin-block-end: 12px;
+    grid-template-rows: 1fr;
+    margin-block-end: 14px;
     pointer-events: auto;
   }
 
   .kino-preview-slot-inner {
-    overflow: visible;
+    overflow: hidden;
     min-block-size: 0;
+  }
+
+  /* Persistent liquid blob target tracked by <Liquid.Item effect="move">:
+     tucked inside the top of .kino-input-card when closed, rises with a liquid-rubber
+     trailing bridge and dissociates cleanly above the input when opened. */
+  .kino-preview-blob {
+    inline-size: 100%;
+    min-block-size: 56px;
+    max-block-size: 56px;
     border-radius: var(--radius-lg);
-    box-shadow: 0 14px 40px rgb(0 0 0 / 0.44);
-    will-change: transform, opacity;
+    transform: translate3d(0, 40px, 0) scale(0.9, 0.72);
+    transform-origin: center bottom;
+    transition:
+      transform 0.76s cubic-bezier(0.32, 0.08, 0.2, 1),
+      max-block-size 0.74s cubic-bezier(0.32, 0.08, 0.2, 1);
+  }
+
+  .kino-preview-blob.is-open {
+    min-block-size: 0;
+    max-block-size: 260px;
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
 
   .kino-preview-card {
@@ -839,24 +841,20 @@
     box-sizing: border-box;
     padding: 12px 14px;
     border-radius: var(--radius-lg);
-    background-color: rgb(20 20 20 / 0.42);
-    background-clip: padding-box;
-    backdrop-filter: blur(26px) saturate(165%);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
-    border: 1px solid rgb(255 255 255 / 0.08);
+    background-color: transparent;
+    border: 1px solid transparent;
     overflow: clip;
-    clip-path: inset(0 round var(--radius-lg));
+    opacity: 0;
     transition:
-      border-color var(--dur-med) var(--ease-smooth),
+      opacity 0.26s var(--ease-gentle) 0s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 
-  .kino-preview-card:hover {
-    border-color: rgb(255 255 255 / 0.13);
-  }
-
-  .kino-preview-card.is-probing {
-    border-color: rgb(255 206 137 / 0.16);
+  .kino-preview-blob.is-open .kino-preview-card {
+    opacity: 1;
+    transition:
+      opacity 0.48s var(--ease-smooth) 0.22s,
+      background-color var(--dur-med) var(--ease-smooth);
   }
 
   /* Progressive Search Skeleton Shimmer (GPU transform-only sheen) */
@@ -972,17 +970,12 @@
   }
 
   .kino-preview-card.is-error {
-    background-color: rgb(26 18 20 / 0.64);
+    background-color: rgb(32 14 17 / 0.34);
     background-image: radial-gradient(
       circle at 0% 50%,
-      rgb(255 108 108 / 0.14),
-      transparent 52%
+      rgb(255 108 108 / 0.16),
+      transparent 54%
     );
-    border-color: rgb(255 122 122 / 0.26);
-  }
-
-  .kino-preview-card.is-error:hover {
-    border-color: rgb(255 130 130 / 0.38);
   }
 
   .kino-preview-error-icon {
@@ -1267,49 +1260,26 @@
 
   /* ==========================================================================
      Glassmorphic Media Input Bar (Figma 32:79, 32:91, 21:90)
+     Surface blur & 1px border are rendered by LiquidGlassGroup so the preload
+     card can birth and dissociate cleanly from the top edge of the input.
      ========================================================================== */
   .kino-input-card {
     position: relative;
-    z-index: 3;
+    z-index: 2;
     overflow: hidden;
     inline-size: 100%;
     box-sizing: border-box;
     padding: 18px 20px 14px;
     border-radius: var(--radius-lg);
-    background-color: rgb(20 20 20 / 0.38);
-    background-clip: padding-box;
-    backdrop-filter: blur(28px) saturate(170%);
-    -webkit-backdrop-filter: blur(28px) saturate(170%);
-    border: 1px solid rgb(255 255 255 / 0.08);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.42);
+    background-color: transparent;
+    border: 1px solid transparent;
     display: flex;
     flex-direction: column;
     gap: 18px;
-    transition:
-      border-color var(--dur-med) var(--ease-smooth),
-      box-shadow var(--dur-med) var(--ease-smooth),
-      background-color var(--dur-med) var(--ease-smooth),
-      transform var(--dur-med) var(--ease-smooth);
-  }
-
-  .kino-input-card.is-probing {
-    border-color: rgb(255 206 137 / 0.16);
-  }
-
-  .kino-input-card.is-ready {
-    border-color: rgb(255 255 255 / 0.13);
-  }
-
-  .kino-input-card.is-error {
-    border-color: rgb(255 122 122 / 0.2);
+    transition: transform var(--dur-med) var(--ease-smooth);
   }
 
   .kino-input-card.is-drag-active {
-    border-color: rgb(255 206 137 / 0.72);
-    background-color: rgb(32 25 16 / 0.62);
-    box-shadow:
-      0 20px 56px rgb(0 0 0 / 0.58),
-      0 0 38px rgb(255 206 137 / 0.2);
     transform: scale(1.01);
   }
 
@@ -1528,8 +1498,7 @@
   }
 
   .kino-input-card:focus-within {
-    border-color: rgb(255 255 255 / 0.13);
-    box-shadow: 0 20px 56px rgb(0 0 0 / 0.52);
+    outline: none;
   }
 
   .kino-input-row {
