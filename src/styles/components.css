@@ -917,7 +917,7 @@
   .kino-preview-footer {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 12px;
     inline-size: 100%;
     min-inline-size: 0;
@@ -926,7 +926,8 @@
     cursor: default;
   }
 
-  .kino-preview-footer .kino-send-btn {
+  .kino-preview-right .kino-send-btn,
+  .kino-preview-multi-head .kino-send-btn {
     margin-inline-end: -2px;
   }
 

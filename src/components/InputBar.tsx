@@ -1302,6 +1302,20 @@ export const InputBar = memo(function InputBar({
     }
   }
 
+  const previewSendButton = (
+    <button
+      type="button"
+      className={`kino-icon-btn kino-send-btn ${hasReadySubmission ? "is-ready" : ""}`}
+      disabled={!hasReadySubmission}
+      tabIndex={showPreview && hasReadySubmission ? 0 : -1}
+      onClick={() => submitCurrent().catch(() => {})}
+      title={sendTitle}
+      aria-label={isLocalMode ? t.input.sendAriaConvert : t.input.sendAriaDownload}
+    >
+      <UiIcon name="arrow-small-right" size={22} className="kino-send-icon" />
+    </button>
+  );
+
   const previewOptionsFooter = (
     <div className="kino-preview-footer">
       <div className="kino-option-pills">
@@ -1693,18 +1707,6 @@ export const InputBar = memo(function InputBar({
           </>
         )}
       </div>
-
-      <button
-        type="button"
-        className={`kino-icon-btn kino-send-btn ${hasReadySubmission ? "is-ready" : ""}`}
-        disabled={!hasReadySubmission}
-        tabIndex={showPreview && hasReadySubmission ? 0 : -1}
-        onClick={() => submitCurrent().catch(() => {})}
-        title={sendTitle}
-        aria-label={isLocalMode ? t.input.sendAriaConvert : t.input.sendAriaDownload}
-      >
-        <UiIcon name="arrow-small-right" size={22} className="kino-send-icon" />
-      </button>
     </div>
   );
 
@@ -1774,16 +1776,7 @@ export const InputBar = memo(function InputBar({
                 </div>
 
                 <div className="kino-preview-right">
-                  <button
-                    type="button"
-                    className="kino-preview-clear"
-                    tabIndex={showPreview ? 0 : -1}
-                    onClick={clearInputAndPreview}
-                    title={t.input.clearSelection}
-                    aria-label={t.input.removeFileAria}
-                  >
-                    <UiIcon name="cross-small" size={14} />
-                  </button>
+                  {previewSendButton}
                 </div>
               </div>
 
@@ -1802,16 +1795,7 @@ export const InputBar = memo(function InputBar({
                   />
                   <span>{t.input.multiSelectedCount(activeLocalPreviewList.length)}</span>
                 </div>
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.removeAllFiles}
-                  aria-label={t.input.removeAllFiles}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
+                {previewSendButton}
               </div>
 
               <ul
@@ -1918,6 +1902,10 @@ export const InputBar = memo(function InputBar({
                     <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
                   </div>
                 </div>
+
+                <div className="kino-preview-right">
+                  {previewSendButton}
+                </div>
               </div>
 
               {previewOptionsFooter}
@@ -2011,16 +1999,7 @@ export const InputBar = memo(function InputBar({
                 </div>
 
                 <div className="kino-preview-right">
-                  <button
-                    type="button"
-                    className="kino-preview-clear"
-                    tabIndex={showPreview ? 0 : -1}
-                    onClick={clearInputAndPreview}
-                    title={t.input.clearSelection}
-                    aria-label={t.input.clearLinkAria}
-                  >
-                    <UiIcon name="cross-small" size={14} />
-                  </button>
+                  {previewSendButton}
                 </div>
               </div>
 
