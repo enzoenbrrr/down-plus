@@ -802,40 +802,45 @@
     grid-template-rows: 0fr;
     margin-block-end: 0;
     pointer-events: none;
-    /* Closing: symmetric ease-in-out mirror of opening */
+    /* Closing: pull back into a liquid bridge first, then reabsorb smoothly into top-center */
     transition:
-      grid-template-rows 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0.2s,
-      margin-block-end 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0.2s;
+      margin-block-end 0.56s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      grid-template-rows 0.72s cubic-bezier(0.65, 0, 0.35, 1) 0.14s;
   }
 
   .kino-preview-slot.is-open {
     grid-template-rows: 1fr;
     margin-block-end: 16px;
     pointer-events: auto;
-    /* Opening: smooth ease-in-out lift out of top-center */
+    /* Opening: grow card while staying connected to input, then pull away & pinch at the end */
     transition:
-      grid-template-rows 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0s,
-      margin-block-end 0.64s cubic-bezier(0.65, 0, 0.35, 1) 0s;
+      grid-template-rows 0.72s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      margin-block-end 0.56s cubic-bezier(0.65, 0, 0.35, 1) 0.24s;
   }
 
   .kino-preview-slot-inner {
     overflow: hidden;
     min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
   }
 
   /* Persistent liquid droplet tracked by <Liquid.Item observe>:
-     anchored at center-top so its bounding box stays strictly inside the slim 58px input
-     at rest and never overshoots below the input during close reabsorption. */
+     pinned to the bottom edge of the preview slot (flex-end + center bottom) so its bottom
+     edge stays strictly at `inputTop - margin + ty` (<= inputTop + 24px, NEVER overshooting
+     below the 58px input), stays fused via a liquid meniscus while expanding, and pinches off
+     cleanly right at the end of the animation. */
   .kino-preview-blob {
     inline-size: 100%;
     border-radius: var(--radius-lg);
-    transform-origin: center top;
-    translate: 0 12px;
+    transform-origin: center bottom;
+    translate: 0 24px;
     scale: 0.14 0.18;
     transform: translate3d(0, 0, 0) scale(1);
     transition:
-      scale 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0s,
-      translate 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0.18s,
+      translate 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      scale 0.72s cubic-bezier(0.65, 0, 0.35, 1) 0.1s,
       transform 0.16s cubic-bezier(0.25, 0.8, 0.25, 1) 0s;
   }
 
@@ -844,8 +849,8 @@
     translate: 0 0;
     scale: 1 1;
     transition:
-      translate 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0s,
-      scale 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0.18s,
+      scale 0.72s cubic-bezier(0.65, 0, 0.35, 1) 0s,
+      translate 0.62s cubic-bezier(0.65, 0, 0.35, 1) 0.2s,
       transform 0.16s cubic-bezier(0.25, 0.8, 0.25, 1) 0s;
   }
 

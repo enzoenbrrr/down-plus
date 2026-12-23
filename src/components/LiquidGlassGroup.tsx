@@ -108,7 +108,7 @@ export function LiquidGlassGroup({
     const startVal = blurValRef.current;
     const startTime = performance.now();
     const opening = isOpen;
-    const totalMs = 880;
+    const totalMs = 960;
     let rafId = 0;
 
     const smoothstep = (x: number) => {
@@ -120,20 +120,20 @@ export function LiquidGlassGroup({
       const elapsed = now - startTime;
       let val: number;
       if (opening) {
-        if (elapsed < 70) {
-          val = startVal + (blur - startVal) * smoothstep(elapsed / 70);
-        } else if (elapsed < 420) {
-          val = blur;
-        } else {
-          val = blur + (REST_BLUR - blur) * smoothstep((elapsed - 420) / (totalMs - 420));
-        }
-      } else {
-        if (elapsed < 180) {
-          val = startVal + (blur - startVal) * smoothstep(elapsed / 180);
+        if (elapsed < 90) {
+          val = startVal + (blur - startVal) * smoothstep(elapsed / 90);
         } else if (elapsed < 660) {
           val = blur;
         } else {
           val = blur + (REST_BLUR - blur) * smoothstep((elapsed - 660) / (totalMs - 660));
+        }
+      } else {
+        if (elapsed < 120) {
+          val = startVal + (blur - startVal) * smoothstep(elapsed / 120);
+        } else if (elapsed < 720) {
+          val = blur;
+        } else {
+          val = blur + (REST_BLUR - blur) * smoothstep((elapsed - 720) / (totalMs - 720));
         }
       }
 
