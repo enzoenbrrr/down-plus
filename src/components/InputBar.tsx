@@ -674,7 +674,8 @@ export const InputBar = memo(function InputBar({
   }, []);
 
   const uid = useId().replace(/:/g, "");
-  const gooFilterId = `kino-goo-${uid}`;
+  const gooFillFilterId = `kino-goo-fill-${uid}`;
+  const gooStrokeFilterId = `kino-goo-stroke-${uid}`;
   const qualityPopId = `pop-q-${uid}`;
   const fpsPopId = `pop-f-${uid}`;
   const formatPopId = `pop-fmt-${uid}`;
@@ -684,10 +685,14 @@ export const InputBar = memo(function InputBar({
   const previewSlotRef = useRef<HTMLDivElement>(null);
   const previewInnerRef = useRef<HTMLDivElement>(null);
   const inputCardRef = useRef<HTMLFormElement>(null);
-  const gooStageRef = useRef<HTMLDivElement>(null);
-  const gooPreviewRef = useRef<HTMLDivElement>(null);
-  const gooBridgeRef = useRef<HTMLDivElement>(null);
-  const gooInputRef = useRef<HTMLDivElement>(null);
+  const gooFillStageRef = useRef<HTMLDivElement>(null);
+  const gooStrokeStageRef = useRef<HTMLDivElement>(null);
+  const gooFillPreviewRef = useRef<HTMLDivElement>(null);
+  const gooFillBridgeRef = useRef<HTMLDivElement>(null);
+  const gooFillInputRef = useRef<HTMLDivElement>(null);
+  const gooStrokePreviewRef = useRef<HTMLDivElement>(null);
+  const gooStrokeBridgeRef = useRef<HTMLDivElement>(null);
+  const gooStrokeInputRef = useRef<HTMLDivElement>(null);
   const liquidTlRef = useRef<gsap.core.Timeline | null>(null);
   const didMountPreviewRef = useRef(false);
   const prevShowPreviewRef = useRef(false);
@@ -1279,35 +1284,51 @@ export const InputBar = memo(function InputBar({
         ? t.input.sendProbing
         : t.input.sendWaiting;
 
-  // Organic Dynamic-Island liquid dissociation & re-absorption (GSAP + GSAP Flip + SVG Gooey)
+  // Organic Dynamic-Island liquid dissociation & re-absorption (GSAP + FLIP + Dual-Layer SVG Gooey)
+  // Both cards keep their true backdrop-filter blur & glass fill on EVERY frame;
+  // during the brief merged-neck phase, the gooey fill layer bridges the concave neck behind
+  // and the gooey 1px stroke layer draws a single crisp continuous outline in front!
   useLayoutEffect(() => {
     const stack = stackRef.current;
     const previewSlot = previewSlotRef.current;
     const previewInner = previewInnerRef.current;
     const inputCard = inputCardRef.current;
-    const gooStage = gooStageRef.current;
-    const gooPreview = gooPreviewRef.current;
-    const gooBridge = gooBridgeRef.current;
-    const gooInput = gooInputRef.current;
+    const gooFillStage = gooFillStageRef.current;
+    const gooStrokeStage = gooStrokeStageRef.current;
+    const gooFillPreview = gooFillPreviewRef.current;
+    const gooFillBridge = gooFillBridgeRef.current;
+    const gooFillInput = gooFillInputRef.current;
+    const gooStrokePreview = gooStrokePreviewRef.current;
+    const gooStrokeBridge = gooStrokeBridgeRef.current;
+    const gooStrokeInput = gooStrokeInputRef.current;
     if (
       !stack ||
       !previewSlot ||
       !previewInner ||
       !inputCard ||
-      !gooStage ||
-      !gooPreview ||
-      !gooBridge ||
-      !gooInput
+      !gooFillStage ||
+      !gooStrokeStage ||
+      !gooFillPreview ||
+      !gooFillBridge ||
+      !gooFillInput ||
+      !gooStrokePreview ||
+      !gooStrokeBridge ||
+      !gooStrokeInput
     ) {
       return;
     }
+
+    const gooStages = [gooFillStage, gooStrokeStage];
+    const gooPreviews = [gooFillPreview, gooStrokePreview];
+    const gooBridges = [gooFillBridge, gooStrokeBridge];
+    const gooInputs = [gooFillInput, gooStrokeInput];
 
     // Initial mount: snap to initial open/closed state without a startup flicker
     if (!didMountPreviewRef.current) {
       didMountPreviewRef.current = true;
       prevShowPreviewRef.current = showPreview;
       previewSlot.classList.toggle("is-open", showPreview);
-      gsap.set(gooStage, { autoAlpha: 0 });
+      gsap.set(gooStages, { autoAlpha: 0 });
       gsap.set(previewInner, {
         opacity: showPreview ? 1 : 0,
         y: 0,
@@ -1329,15 +1350,17 @@ export const InputBar = memo(function InputBar({
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reducedMotion) {
+      stack.classList.remove("is-liquid-merged");
       previewSlot.classList.toggle("is-open", showPreview);
-      gsap.set(gooStage, { autoAlpha: 0 });
+      gsap.set(gooStages, { autoAlpha: 0 });
       gsap.set(previewInner, { clearProps: "transform,borderRadius", opacity: showPreview ? 1 : 0 });
       gsap.set(inputCard, { clearProps: "transform" });
       return;
     }
 
+    const LIQUID_TIME_SCALE = 1;
+
     const heroTitle = stack.closest(".hero-center")?.querySelector<HTMLElement>(".hero-title") ?? null;
-    const flipTargets: HTMLElement[] = heroTitle ? [inputCard, heroTitle] : [inputCard];
 
     const syncGooGeometry = () => {
       const stackRect = stack.getBoundingClientRect();
@@ -1347,23 +1370,23 @@ export const InputBar = memo(function InputBar({
       const previewH = Math.max(58, previewRect.height);
       const inputTop = inputRect.top - stackRect.top;
       const inputH = Math.max(82, inputRect.height);
-      const bridgeWidth = Math.min(230, Math.max(130, stackRect.width * 0.4));
+      const bridgeWidth = Math.min(180, Math.max(116, stackRect.width * 0.3));
 
-      gsap.set(gooPreview, {
+      gsap.set(gooPreviews, {
         top: previewTop,
         height: previewH,
         left: 0,
         right: 0,
       });
-      gsap.set(gooInput, {
+      gsap.set(gooInputs, {
         top: inputTop,
         height: inputH,
         left: 0,
         right: 0,
       });
-      gsap.set(gooBridge, {
-        top: inputTop - 18,
-        height: 40,
+      gsap.set(gooBridges, {
+        top: inputTop - 16,
+        height: 36,
         width: bridgeWidth,
         left: "50%",
         xPercent: -50,
@@ -1372,303 +1395,331 @@ export const InputBar = memo(function InputBar({
       return { previewH };
     };
 
-    if (showPreview) {
-      // 1. Capture pre-expansion layout state for GSAP Flip
-      const flipState = Flip.getState(flipTargets);
+    const finishLiquid = (isOpen: boolean) => {
+      stack.classList.remove("is-liquid-merged");
+      gsap.set(gooStages, { autoAlpha: 0 });
+      gsap.set(previewInner, { clearProps: "transform,borderRadius", opacity: isOpen ? 1 : 0 });
+      gsap.set(inputCard, { clearProps: "transform" });
+      gsap.set(stack, { clearProps: "transform" });
+      if (heroTitle) gsap.set(heroTitle, { clearProps: "transform" });
+      liquidTlRef.current = null;
+    };
 
-      // 2. Expand slot synchronously before browser paint and measure exact target rects
+    if (showPreview) {
+      // 1. FLIP First: capture pre-open vertical positions
+      const firstInputTop = inputCard.getBoundingClientRect().top;
+      const firstTitleTop = heroTitle ? heroTitle.getBoundingClientRect().top : 0;
+
+      // 2. Expand slot synchronously before paint & measure resting geometry
       previewSlot.classList.add("is-open");
+      gsap.set(stack, { clearProps: "transform" });
       gsap.set(previewInner, { clearProps: "transform,borderRadius" });
+      gsap.set(inputCard, { clearProps: "transform" });
+      if (heroTitle) gsap.set(heroTitle, { clearProps: "transform" });
       const { previewH } = syncGooGeometry();
 
-      // 3. Glide hero title & input card smoothly into their centered resting spots via Flip
-      Flip.from(flipState, {
-        duration: 0.88,
-        ease: "power3.out",
-        simple: true,
-      });
+      const previewContent = previewInner.querySelectorAll<HTMLElement>(
+        ".kino-preview-thumb, .kino-preview-error-icon, .kino-preview-info, .kino-preview-right, .kino-preview-multi-head, .kino-preview-multi-list"
+      );
 
-      // 4. Slow, luscious liquid emergence + concave meniscus stretch + droplet snap dissociation
+      // 3. FLIP Invert & Play: smooth vertical centering glide without height clamping
+      const deltaInputY = firstInputTop - inputCard.getBoundingClientRect().top;
+      if (Math.abs(deltaInputY) > 0.5) {
+        gsap.fromTo(
+          stack,
+          { y: deltaInputY },
+          { y: 0, duration: 0.9 / LIQUID_TIME_SCALE, ease: "power3.out", overwrite: "auto" }
+        );
+      }
+      if (heroTitle) {
+        const deltaTitleY = firstTitleTop - heroTitle.getBoundingClientRect().top;
+        if (Math.abs(deltaTitleY) > 0.5) {
+          gsap.fromTo(
+            heroTitle,
+            { y: deltaTitleY },
+            { y: 0, duration: 0.9 / LIQUID_TIME_SCALE, ease: "power3.out", overwrite: "auto" }
+          );
+        }
+      }
+
+      // 4. Unified border handoff while merged; real cards KEEP their backdrop-filter blur & fill!
+      stack.classList.add("is-liquid-merged");
+
       const tl = gsap.timeline({
         onComplete: () => {
-          gsap.set(gooStage, { autoAlpha: 0 });
-          gsap.set(previewInner, { clearProps: "transform,borderRadius" });
-          gsap.set(inputCard, { clearProps: "scaleY,scaleX" });
-          liquidTlRef.current = null;
+          gsap.set(previewContent, { clearProps: "opacity" });
+          finishLiquid(true);
         },
       });
+      tl.timeScale(LIQUID_TIME_SCALE);
       liquidTlRef.current = tl;
 
-      tl.set(gooStage, { autoAlpha: 0.94 })
-        .set(gooPreview, {
-          y: previewH + 24,
+      const previewGroup = [...gooPreviews, previewInner];
+      const inputGroup = [...gooInputs, inputCard];
+
+      tl.set(gooStages, { autoAlpha: 1 })
+        .set(previewGroup, {
+          y: previewH + 14,
           scaleX: 0.34,
-          scaleY: 0.42,
-          borderRadius: 32,
+          scaleY: 0.44,
+          borderRadius: 30,
           transformOrigin: "50% 100%",
         })
-        .set(gooBridge, {
-          y: 14,
-          scaleX: 1.18,
-          scaleY: 0.48,
+        // Real preview card stays visible from frame 0 so its true glass blur is ALWAYS active;
+        // only its inner text/thumb fades in once the droplet expands!
+        .set(previewInner, { opacity: 1 })
+        .set(previewContent, { opacity: 0 })
+        .set(gooBridges, {
+          y: 12,
+          scaleX: 1.05,
+          scaleY: 0.45,
           opacity: 1,
           transformOrigin: "50% 100%",
         })
-        .set(gooInput, {
+        .set(inputGroup, {
           y: 0,
           scaleX: 1,
           scaleY: 1,
           transformOrigin: "50% 0%",
         })
-        .set(previewInner, {
-          y: previewH + 18,
-          scaleX: 0.44,
-          scaleY: 0.5,
-          opacity: 0,
-          borderRadius: 28,
-          transformOrigin: "50% 100%",
-        })
-        // Phase 1: Droplet swells and rises smoothly out of the top of the input, pulling a concave liquid bridge
+        // Phase 1 (0.00 -> 0.36): Compact droplet buds up from the top of the input (stays narrow!)
         .to(
-          gooPreview,
+          previewGroup,
           {
-            y: 14,
-            scaleX: 0.72,
-            scaleY: 0.92,
-            borderRadius: 24,
-            duration: 0.42,
+            y: 4,
+            scaleX: 0.44,
+            scaleY: 0.84,
+            borderRadius: 28,
+            duration: 0.36,
             ease: "power2.out",
           },
           0
         )
         .to(
-          gooBridge,
+          gooBridges,
           {
             y: -4,
-            scaleX: 0.62,
-            scaleY: 1.55,
-            duration: 0.4,
-            ease: "power2.out",
-          },
-          0
-        )
-        .to(
-          gooInput,
-          {
-            scaleY: 1.024,
-            y: -1.5,
+            scaleX: 0.46,
+            scaleY: 1.5,
             duration: 0.3,
             ease: "power2.out",
           },
           0
         )
         .to(
-          previewInner,
+          inputGroup,
           {
-            y: 12,
-            scaleX: 0.75,
-            scaleY: 0.92,
-            borderRadius: 22,
-            duration: 0.42,
+            scaleY: 1.016,
+            y: -1,
+            duration: 0.24,
             ease: "power2.out",
           },
           0
         )
-        // Phase 2: Meniscus neck thins like surface tension and snaps cleanly into two independent bubbles
+        // Phase 2 (0.26 -> 0.44): Liquid bridge pinches & snaps cleanly -> droplet is now DISSOCIATED!
         .to(
-          gooBridge,
+          gooBridges,
           {
-            scaleX: 0.04,
-            scaleY: 1.95,
-            y: -13,
+            scaleX: 0.03,
+            scaleY: 1.85,
+            y: -12,
             opacity: 0,
-            duration: 0.28,
+            duration: 0.18,
             ease: "power3.in",
           },
-          0.34
+          0.26
         )
         .to(
-          gooInput,
+          inputGroup,
           {
             scaleY: 1,
             y: 0,
-            duration: 0.56,
-            ease: "elastic.out(1, 0.62)",
+            duration: 0.46,
+            ease: "elastic.out(1, 0.66)",
           },
-          0.38
+          0.32
         )
+        // Instant clean handoff back to native borders the moment the two droplets separate!
+        .add(() => {
+          stack.classList.remove("is-liquid-merged");
+          gsap.set(gooStages, { autoAlpha: 0 });
+        }, 0.43)
+        // Phase 3 (0.44 -> 0.96): ONLY AFTER dissociation, the compact droplet expands to full card size!
         .to(
           previewInner,
+          {
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            borderRadius: 16,
+            duration: 0.56,
+            ease: "elastic.out(1, 0.78)",
+          },
+          0.44
+        )
+        .to(
+          previewContent,
           {
             opacity: 1,
-            duration: 0.32,
+            duration: 0.28,
             ease: "power2.out",
           },
-          0.28
-        )
-        // Phase 3: Elastic Dynamic-Island settle & crossfade to crisp glassmorphism
-        .to(
-          gooPreview,
-          {
-            y: 0,
-            scaleX: 1,
-            scaleY: 1,
-            borderRadius: 16,
-            duration: 0.66,
-            ease: "elastic.out(1, 0.74)",
-          },
-          0.4
-        )
-        .to(
-          previewInner,
-          {
-            y: 0,
-            scaleX: 1,
-            scaleY: 1,
-            borderRadius: 16,
-            duration: 0.66,
-            ease: "elastic.out(1, 0.74)",
-          },
-          0.4
-        )
-        .to(
-          gooStage,
-          {
-            autoAlpha: 0,
-            duration: 0.36,
-            ease: "power2.out",
-          },
-          0.62
+          0.52
         );
     } else {
-      // Closing: preview droplet contracts, reconnects liquid neck, and re-absorbs into input
+      // Closing (exact reverse!):
+      // 1. Card contracts into a compact droplet while still detached (with native glass & borders!)
+      // 2. Compact droplet dives down, reconnects liquid bridge, and re-absorbs into the input
       const { previewH } = syncGooGeometry();
+      const previewContent = previewInner.querySelectorAll<HTMLElement>(
+        ".kino-preview-thumb, .kino-preview-error-icon, .kino-preview-info, .kino-preview-right, .kino-preview-multi-head, .kino-preview-multi-list"
+      );
 
       const tl = gsap.timeline({
         onComplete: () => {
-          gsap.set(gooStage, { autoAlpha: 0 });
-          gsap.set(previewInner, { clearProps: "transform,borderRadius", opacity: 0 });
-          gsap.set(inputCard, { clearProps: "scaleY,scaleX" });
-          liquidTlRef.current = null;
+          gsap.set(previewContent, { clearProps: "opacity" });
+          finishLiquid(false);
         },
       });
+      tl.timeScale(LIQUID_TIME_SCALE);
       liquidTlRef.current = tl;
 
-      tl.set(gooPreview, {
-        y: 0,
-        scaleX: 1,
-        scaleY: 1,
-        borderRadius: 16,
-        transformOrigin: "50% 100%",
-      })
-        .set(gooBridge, {
+      const previewGroup = [...gooPreviews, previewInner];
+      const inputGroup = [...gooInputs, inputCard];
+
+      tl.set(gooStages, { autoAlpha: 0 })
+        .set(previewGroup, {
+          y: 0,
+          scaleX: 1,
+          scaleY: 1,
+          borderRadius: 16,
+          transformOrigin: "50% 100%",
+        })
+        .set(gooBridges, {
           y: -10,
-          scaleX: 0.08,
+          scaleX: 0.05,
           scaleY: 1.5,
           opacity: 0,
           transformOrigin: "50% 100%",
         })
-        .set(gooInput, {
+        .set(inputGroup, {
           y: 0,
           scaleX: 1,
           scaleY: 1,
           transformOrigin: "50% 0%",
         })
-        .to(gooStage, { autoAlpha: 0.9, duration: 0.12, ease: "power1.out" }, 0)
+        // Phase 1: Fade inner content & contract full card into a compact detached droplet
         .to(
-          previewInner,
+          previewContent,
           {
             opacity: 0,
-            duration: 0.18,
+            duration: 0.14,
             ease: "power2.in",
           },
           0
         )
         .to(
-          previewInner,
+          previewGroup,
           {
-            y: previewH + 18,
-            scaleX: 0.42,
-            scaleY: 0.48,
+            y: 4,
+            scaleX: 0.44,
+            scaleY: 0.84,
             borderRadius: 28,
-            duration: 0.42,
-            ease: "power3.in",
+            duration: 0.26,
+            ease: "power2.inOut",
           },
           0
         )
+        // Phase 2: Hand off borders to unified gooey shell & pull liquid neck as droplet dives in
+        .add(() => {
+          stack.classList.add("is-liquid-merged");
+          gsap.set(gooStages, { autoAlpha: 1 });
+        }, 0.25)
         .to(
-          gooPreview,
-          {
-            y: previewH + 22,
-            scaleX: 0.36,
-            scaleY: 0.44,
-            borderRadius: 32,
-            duration: 0.44,
-            ease: "power3.in",
-          },
-          0
-        )
-        .to(
-          gooBridge,
+          gooBridges,
           {
             opacity: 1,
-            scaleX: 0.86,
-            scaleY: 1.45,
+            scaleX: 0.6,
+            scaleY: 1.4,
             y: -2,
-            duration: 0.16,
+            duration: 0.12,
             ease: "power2.out",
           },
-          0.14
+          0.26
         )
         .to(
-          gooBridge,
+          previewGroup,
           {
-            scaleX: 1.18,
+            y: previewH + 14,
+            scaleX: 0.34,
+            scaleY: 0.44,
+            borderRadius: 30,
+            duration: 0.28,
+            ease: "power3.in",
+          },
+          0.26
+        )
+        .to(
+          gooBridges,
+          {
+            scaleX: 1.05,
             scaleY: 0.45,
-            y: 14,
+            y: 12,
             opacity: 0,
-            duration: 0.16,
+            duration: 0.14,
             ease: "power2.in",
           },
-          0.29
+          0.38
         )
         .to(
-          gooInput,
+          inputGroup,
           {
-            scaleY: 0.978,
+            scaleY: 0.982,
             y: 1.5,
-            duration: 0.14,
+            duration: 0.12,
             ease: "power2.out",
           },
-          0.31
+          0.4
         )
         .add(() => {
-          const flipState = Flip.getState(flipTargets);
+          const firstInputTop = inputCard.getBoundingClientRect().top;
+          const firstTitleTop = heroTitle ? heroTitle.getBoundingClientRect().top : 0;
+          stack.classList.remove("is-liquid-merged");
+          gsap.set(gooStages, { autoAlpha: 0 });
           previewSlot.classList.remove("is-open");
-          Flip.from(flipState, {
-            duration: 0.62,
-            ease: "power3.out",
-            simple: true,
-          });
-        }, 0.43)
+          const deltaInputY = firstInputTop - inputCard.getBoundingClientRect().top;
+          if (Math.abs(deltaInputY) > 0.5) {
+            gsap.fromTo(
+              stack,
+              { y: deltaInputY },
+              { y: 0, duration: 0.56 / LIQUID_TIME_SCALE, ease: "power3.out", overwrite: "auto" }
+            );
+          }
+          if (heroTitle) {
+            const deltaTitleY = firstTitleTop - heroTitle.getBoundingClientRect().top;
+            if (Math.abs(deltaTitleY) > 0.5) {
+              gsap.fromTo(
+                heroTitle,
+                { y: deltaTitleY },
+                { y: 0, duration: 0.56 / LIQUID_TIME_SCALE, ease: "power3.out", overwrite: "auto" }
+              );
+            }
+          }
+        }, 0.52)
         .to(
-          gooStage,
-          {
-            autoAlpha: 0,
-            duration: 0.18,
-            ease: "power2.out",
-          },
-          0.42
-        )
-        .fromTo(
           inputCard,
-          { scaleY: 0.984, transformOrigin: "50% 0%" },
-          { scaleY: 1, duration: 0.48, ease: "elastic.out(1, 0.7)" },
-          0.43
+          {
+            scaleY: 1,
+            y: 0,
+            duration: 0.46,
+            ease: "elastic.out(1, 0.7)",
+          },
+          0.52
         );
     }
 
     return () => {
+      stack.classList.remove("is-liquid-merged");
       if (liquidTlRef.current) {
         liquidTlRef.current.kill();
         liquidTlRef.current = null;
@@ -1680,34 +1731,80 @@ export const InputBar = memo(function InputBar({
     <div ref={stackRef} className="kino-input-stack">
       <svg className="kino-gooey-defs" aria-hidden="true" focusable="false">
         <defs>
+          {/* Back fill layer: bridges the concave gap between cards with the exact smoked glass tint */}
           <filter
-            id={gooFilterId}
+            id={gooFillFilterId}
             x="-12%"
             y="-45%"
             width="124%"
             height="190%"
             colorInterpolationFilters="sRGB"
           >
-            <feGaussianBlur in="SourceGraphic" stdDeviation="13" result="blur" />
+            <feGaussianBlur in="SourceGraphic" stdDeviation="11" result="blur" />
             <feColorMatrix
               in="blur"
               mode="matrix"
-              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 28 -12"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11"
               result="goo"
             />
+            <feFlood
+              floodColor={showErrorPreview ? "#1a1214" : "#141414"}
+              floodOpacity={showErrorPreview ? "0.52" : "0.34"}
+              result="fillColor"
+            />
+            <feComposite in="fillColor" in2="goo" operator="in" />
+          </filter>
+
+          {/* Front outline layer: 100% transparent interior + razor-sharp 1px continuous liquid border */}
+          <filter
+            id={gooStrokeFilterId}
+            x="-12%"
+            y="-45%"
+            width="124%"
+            height="190%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feGaussianBlur in="SourceGraphic" stdDeviation="11" result="blur" />
+            <feColorMatrix
+              in="blur"
+              mode="matrix"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11"
+              result="goo"
+            />
+            <feMorphology in="goo" operator="erode" radius="1" result="inner" />
+            <feComposite in="goo" in2="inner" operator="out" result="ring" />
+            <feFlood
+              floodColor={showErrorPreview ? "#ff7a7a" : "#ffffff"}
+              floodOpacity={showErrorPreview ? "0.2" : "0.085"}
+              result="strokeColor"
+            />
+            <feComposite in="strokeColor" in2="ring" operator="in" />
           </filter>
         </defs>
       </svg>
 
+      {/* Back gooey glass bridge (behind cards, never covers backdrop-filter or text) */}
       <div
-        ref={gooStageRef}
-        className={`kino-gooey-stage ${showErrorPreview ? "is-error" : ""}`}
-        style={{ filter: `url(#${gooFilterId})` }}
+        ref={gooFillStageRef}
+        className="kino-gooey-stage is-fill"
+        style={{ filter: `url(#${gooFillFilterId})` }}
         aria-hidden="true"
       >
-        <div ref={gooPreviewRef} className="kino-goo-blob kino-goo-preview" />
-        <div ref={gooBridgeRef} className="kino-goo-blob kino-goo-bridge" />
-        <div ref={gooInputRef} className="kino-goo-blob kino-goo-input" />
+        <div ref={gooFillPreviewRef} className="kino-goo-blob kino-goo-preview" />
+        <div ref={gooFillBridgeRef} className="kino-goo-blob kino-goo-bridge" />
+        <div ref={gooFillInputRef} className="kino-goo-blob kino-goo-input" />
+      </div>
+
+      {/* Front gooey 1px outline (in front of cards, transparent interior -> crisp border + crisp blur!) */}
+      <div
+        ref={gooStrokeStageRef}
+        className="kino-gooey-stage is-stroke"
+        style={{ filter: `url(#${gooStrokeFilterId})` }}
+        aria-hidden="true"
+      >
+        <div ref={gooStrokePreviewRef} className="kino-goo-blob kino-goo-preview" />
+        <div ref={gooStrokeBridgeRef} className="kino-goo-blob kino-goo-bridge" />
+        <div ref={gooStrokeInputRef} className="kino-goo-blob kino-goo-input" />
       </div>
 
       <div

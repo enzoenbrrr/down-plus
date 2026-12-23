@@ -765,33 +765,48 @@
     pointer-events: none;
   }
 
-  /* Liquid SVG Gooey separation layer — active only during open/close transitions
-     so settled glassmorphism cards keep razor-sharp text and true backdrop-filter */
+  /* Dual-layer liquid SVG Gooey separation — active only during the brief merged-neck phase:
+     - is-fill (z-index 0) bridges the concave neck behind the cards
+     - is-stroke (z-index 4) draws a razor-sharp 1px continuous outline in front (transparent inside!)
+     Both real cards KEEP their backdrop-filter blur and smoked glass fill on every single frame! */
   .kino-gooey-stage {
     position: absolute;
     inset: 0;
-    z-index: 1;
     pointer-events: none;
     overflow: visible;
     opacity: 0;
     visibility: hidden;
   }
 
+  .kino-gooey-stage.is-fill {
+    z-index: 0;
+  }
+
+  .kino-gooey-stage.is-stroke {
+    z-index: 4;
+  }
+
   .kino-goo-blob {
     position: absolute;
     border-radius: var(--radius-lg);
-    background-color: rgb(42 39 35);
+    background-color: #ffffff;
     will-change: transform;
   }
 
   .kino-goo-bridge {
     border-radius: 999px;
-    background-color: rgb(46 42 37);
   }
 
-  .kino-gooey-stage.is-error .kino-goo-preview,
-  .kino-gooey-stage.is-error .kino-goo-bridge {
-    background-color: rgb(52 26 29);
+  /* While merged, hide only the cards' own seam border (and preview shadow) so the unified 1px
+     gooey outline wraps both shapes seamlessly while backdrop-filter blur stays 100% live! */
+  .kino-input-stack.is-liquid-merged .kino-preview-slot-inner {
+    box-shadow: none;
+  }
+
+  .kino-input-stack.is-liquid-merged .kino-preview-card,
+  .kino-input-stack.is-liquid-merged .kino-input-card {
+    border-color: transparent;
+    transition: none;
   }
 
   .kino-preview-slot {
