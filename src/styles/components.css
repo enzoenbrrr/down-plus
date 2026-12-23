@@ -621,6 +621,15 @@
     text-align: center;
     letter-spacing: 0.005em;
     text-shadow: 0 8px 32px rgb(0 0 0 / 0.6);
+    transition: transform 0.64s cubic-bezier(0.22, 1.06, 0.36, 1);
+  }
+
+  .hero-center:has(.kino-preview-island-anchor.is-open) .hero-title {
+    transform: translate3d(0, -64px, 0);
+  }
+
+  .hero-center:has(.kino-preview-island-anchor.is-open.is-multi) .hero-title {
+    transform: translate3d(0, -124px, 0);
   }
 
   /* Instrument Serif is Latin-only: provide an editorial Cyrillic serif fallback for Russian */
@@ -745,9 +754,10 @@
   }
 
   /* ==========================================================================
-     Input Stack & Preloaded Media Preview Card Above Input
+     Input Stack & Dynamic Island Spring Preview Bubble Above Input
      ========================================================================== */
   .kino-input-stack {
+    position: relative;
     inline-size: min(var(--input-width), calc(100vw - var(--content-pad-start) - var(--content-pad-end)));
     min-inline-size: 320px;
     display: flex;
@@ -756,56 +766,23 @@
     transition: inline-size var(--dur-slow) var(--ease-soft);
   }
 
-  .kino-preview-slot {
-    position: relative;
+  .kino-preview-island-anchor {
+    position: absolute;
+    inset-block-end: calc(100% + 10px);
+    inset-inline: 0;
     z-index: 1;
-    display: grid;
-    grid-template-rows: 0fr;
-    opacity: 0;
-    margin-block-end: 0;
-    transform-origin: 50% 100%;
-    transform: translate3d(0, 26px, 0) scale(0.84, 0.42);
     pointer-events: none;
-    will-change: transform, opacity;
-    transition:
-      grid-template-rows 0.48s cubic-bezier(0.4, 0, 0.2, 1),
-      margin-block-end 0.44s cubic-bezier(0.4, 0, 0.2, 1),
-      transform 0.46s cubic-bezier(0.4, 0, 0.2, 1),
-      opacity 0.28s cubic-bezier(0.4, 0, 1, 1);
   }
 
-  .kino-preview-slot.is-open {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    margin-block-end: 10px;
-    transform: translate3d(0, 0, 0) scale(1, 1);
-    pointer-events: auto;
-    transition:
-      grid-template-rows 0.64s cubic-bezier(0.22, 1.12, 0.36, 1),
-      margin-block-end 0.62s cubic-bezier(0.22, 1.14, 0.36, 1),
-      transform 0.68s cubic-bezier(0.22, 1.16, 0.36, 1),
-      opacity 0.34s var(--ease-smooth);
-  }
-
-  .kino-preview-slot-inner {
+  .kino-preview-island {
+    inline-size: 100%;
     overflow: hidden;
-    min-block-size: 0;
-    border-radius: 24px 24px 12px 12px;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
-    transition:
-      border-radius 0.62s cubic-bezier(0.22, 1.1, 0.36, 1),
-      box-shadow 0.56s var(--ease-smooth);
-  }
-
-  .kino-preview-slot.is-open .kino-preview-slot-inner {
-    border-radius: var(--radius-lg);
+    pointer-events: auto;
     box-shadow: 0 14px 40px rgb(0 0 0 / 0.44);
+    will-change: transform, opacity, border-radius;
   }
 
   .kino-preview-card {
-    display: flex;
-    align-items: center;
-    gap: 14px;
     inline-size: 100%;
     box-sizing: border-box;
     padding: 12px 14px;
@@ -815,27 +792,24 @@
     backdrop-filter: blur(26px) saturate(165%);
     -webkit-backdrop-filter: blur(26px) saturate(165%);
     border: 1px solid rgb(255 255 255 / 0.08);
-    overflow: clip;
-    clip-path: inset(0 round var(--radius-lg));
+    overflow: hidden;
     transition:
       border-color var(--dur-med) var(--ease-smooth),
       background-color var(--dur-med) var(--ease-smooth);
   }
 
-  .kino-preview-card > * {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.97);
-    transition:
-      opacity 0.22s var(--ease-gentle) 0s,
-      transform 0.32s var(--ease-gentle) 0s;
+  .kino-preview-card-content {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    inline-size: 100%;
+    min-inline-size: 0;
   }
 
-  .kino-preview-slot.is-open .kino-preview-card > * {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    transition:
-      opacity 0.42s var(--ease-smooth) 0.1s,
-      transform 0.56s cubic-bezier(0.22, 1.08, 0.36, 1) 0.08s;
+  .kino-preview-card-content.is-multi {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
   }
 
   .kino-preview-card:hover {
@@ -1163,9 +1137,6 @@
 
   /* Multi-file preview stack inside the exact same preview card */
   .kino-preview-card.is-multi {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
     padding: 10px 12px;
   }
 
@@ -3587,16 +3558,9 @@
 
     .kino-brand,
     .kino-nav-label,
-    .kino-preview-slot,
-    .kino-preview-card > *,
     .download-card:hover,
     .download-card.is-menu-open {
       transform: none;
-    }
-
-    .kino-preview-slot.is-open .kino-preview-card > * {
-      transition-duration: 0.15s;
-      transition-delay: 0s;
     }
 
     .kino-brand {

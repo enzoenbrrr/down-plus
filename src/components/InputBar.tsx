@@ -10,6 +10,13 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
+import {
+  AnimatePresence,
+  LazyMotion,
+  domAnimation,
+  m,
+  useReducedMotion,
+} from "motion/react";
 import { getInitialLanguage, useI18n } from "../i18n";
 import { TRANSLATIONS, type Translations } from "../i18n/translations";
 import {
@@ -561,6 +568,7 @@ export const InputBar = memo(function InputBar({
   onError,
 }: InputBarProps) {
   const { lang, t } = useI18n();
+  const prefersReducedMotion = useReducedMotion();
   const demoInit = useRef(getInitialBrowserDemoPreview());
   const [url, setUrl] = useState(() => demoInit.current?.url ?? "");
   const [probing, setProbing] = useState(() => demoInit.current?.probing ?? false);
@@ -1261,298 +1269,386 @@ export const InputBar = memo(function InputBar({
         ? t.input.sendProbing
         : t.input.sendWaiting;
 
+  const isMultiLocalPreview =
+    activePreviewKind === "local" && activeLocalPreviewList.length > 1;
+  const hasRenderablePreview =
+    showPreview &&
+    Boolean(
+      (activePreviewKind === "local" && activeLocalPreviewList.length > 0) ||
+        (activePreviewKind === "error" && activeErrorPreview) ||
+        activePreviewKind === "local-skeleton" ||
+        (activePreviewKind === "url" && activeUrlPreview)
+    );
+
+  const islandInitial = prefersReducedMotion
+    ? { opacity: 0 }
+    : {
+        opacity: 0,
+        y: 54,
+        scaleX: 0.3,
+        scaleY: 0.26,
+        borderRadius: 999,
+      };
+
+  const islandAnimate = prefersReducedMotion
+    ? { opacity: 1 }
+    : {
+        opacity: 1,
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+        borderRadius: 16,
+      };
+
+  const islandTransition = prefersReducedMotion
+    ? { duration: 0.16 }
+    : {
+        y: { type: "spring" as const, stiffness: 320, damping: 24, mass: 0.84 },
+        scaleY: { type: "spring" as const, stiffness: 340, damping: 22, mass: 0.84 },
+        scaleX: { type: "spring" as const, stiffness: 240, damping: 21, mass: 0.96, delay: 0.04 },
+        borderRadius: { type: "spring" as const, stiffness: 250, damping: 24, delay: 0.03 },
+        opacity: { duration: 0.18, ease: "easeOut" as const },
+      };
+
+  const islandExit = prefersReducedMotion
+    ? { opacity: 0, transition: { duration: 0.14 } }
+    : {
+        opacity: 0,
+        y: 48,
+        scaleX: 0.32,
+        scaleY: 0.24,
+        borderRadius: 999,
+        transition: {
+          scaleX: { type: "spring" as const, stiffness: 430, damping: 32 },
+          y: { type: "spring" as const, stiffness: 380, damping: 32, delay: 0.03 },
+          scaleY: { type: "spring" as const, stiffness: 400, damping: 32, delay: 0.03 },
+          borderRadius: { duration: 0.22, ease: [0.4, 0, 0.2, 1] as const },
+          opacity: { duration: 0.18, delay: 0.06, ease: "easeIn" as const },
+        },
+      };
+
+  const contentMotionProps = prefersReducedMotion
+    ? {
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        exit: { opacity: 0 },
+        transition: { duration: 0.12 },
+      }
+    : {
+        initial: { opacity: 0, y: 6, filter: "blur(5px)" },
+        animate: { opacity: 1, y: 0, filter: "blur(0px)" },
+        exit: { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } },
+        transition: { duration: 0.34, delay: 0.09, ease: [0.22, 1, 0.36, 1] as const },
+      };
+
   return (
     <div className="kino-input-stack">
       <div
-        className={`kino-preview-slot ${showPreview ? "is-open" : ""}`}
-        aria-hidden={!showPreview}
-        {...(!showPreview ? ({ inert: "" } as Record<string, string>) : {})}
+        className={`kino-preview-island-anchor ${hasRenderablePreview ? "is-open" : ""} ${isMultiLocalPreview ? "is-multi" : ""}`}
       >
-        <div className="kino-preview-slot-inner">
-          {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
-            <div className="kino-preview-card" aria-live="polite">
-              <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
-                {singleLocalFile.thumbnail && !previewImgErr ? (
-                  <img
-                    src={singleLocalFile.thumbnail}
-                    alt=""
-                    className="kino-preview-thumb-img"
-                    onError={() => setPreviewImgErr(true)}
-                  />
-                ) : (
-                  <div className="kino-preview-thumb-fallback" aria-hidden="true">
-                    {singleLocalFile.sourceExt}
-                  </div>
-                )}
-              </div>
-
-              <div className="kino-preview-info">
-                <p className="kino-preview-title" title={singleLocalFile.fileName}>
-                  {singleLocalFile.title}
-                </p>
-                <div className="kino-preview-meta">
-                  {singleLocalMeta.duration && (
-                    <span className="kino-preview-meta-item">
-                      <UiIcon name="clock" size={12} />
-                      <span>{singleLocalMeta.duration}</span>
-                    </span>
-                  )}
-                  <span className="kino-preview-meta-text" title={singleLocalFile.path}>
-                    {singleLocalMeta.detail}
-                  </span>
-                </div>
-              </div>
-
-              <div className="kino-preview-right">
-                <SourceBadge
-                  url={singleLocalFile.path}
-                  extractor="Convertisseur"
-                  showLabel={false}
-                />
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.clearSelection}
-                  aria-label={t.input.removeFileAria}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activePreviewKind === "local" && activeLocalPreviewList.length > 1 && (
-            <div className="kino-preview-card is-multi" aria-live="polite">
-              <div className="kino-preview-multi-head">
-                <div className="kino-preview-multi-title">
-                  <SourceBadge
-                    url={activeLocalPreviewList[0].path}
-                    extractor="Convertisseur"
-                    showLabel={false}
-                  />
-                  <span>{t.input.multiSelectedCount(activeLocalPreviewList.length)}</span>
-                </div>
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.removeAllFiles}
-                  aria-label={t.input.removeAllFiles}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
-
-              <ul
-                className="kino-preview-multi-list kino-scroll"
-                data-lenis-prevent
-                aria-label={t.input.selectedFilesAria}
+        <LazyMotion features={domAnimation}>
+          <AnimatePresence>
+            {hasRenderablePreview && (
+              <m.div
+                key="preview-island"
+                className="kino-preview-island"
+                initial={islandInitial}
+                animate={islandAnimate}
+                exit={islandExit}
+                transition={islandTransition}
+                style={{ transformOrigin: "50% 100%" }}
               >
-                {activeLocalPreviewList.map((file) => {
-                  const info = buildLocalFileMetaParts(file, lang);
-                  return (
-                    <li key={file.path} className="kino-preview-multi-row">
-                      <div className="kino-preview-mini-thumb">
-                        {file.thumbnail ? (
-                          <img src={file.thumbnail} alt="" className="kino-preview-thumb-img" />
-                        ) : (
-                          <span className="kino-preview-mini-ext" aria-hidden="true">
-                            {file.sourceExt}
+                {activePreviewKind === "local" && singleLocalFile && singleLocalMeta && (
+                  <div className="kino-preview-card" aria-live="polite">
+                    <m.div className="kino-preview-card-content" {...contentMotionProps}>
+                    <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
+                      {singleLocalFile.thumbnail && !previewImgErr ? (
+                        <img
+                          src={singleLocalFile.thumbnail}
+                          alt=""
+                          className="kino-preview-thumb-img"
+                          onError={() => setPreviewImgErr(true)}
+                        />
+                      ) : (
+                        <div className="kino-preview-thumb-fallback" aria-hidden="true">
+                          {singleLocalFile.sourceExt}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="kino-preview-info">
+                      <p className="kino-preview-title" title={singleLocalFile.fileName}>
+                        {singleLocalFile.title}
+                      </p>
+                      <div className="kino-preview-meta">
+                        {singleLocalMeta.duration && (
+                          <span className="kino-preview-meta-item">
+                            <UiIcon name="clock" size={12} />
+                            <span>{singleLocalMeta.duration}</span>
                           </span>
                         )}
+                        <span className="kino-preview-meta-text" title={singleLocalFile.path}>
+                          {singleLocalMeta.detail}
+                        </span>
                       </div>
-                      <div className="kino-preview-multi-info">
-                        <span className="kino-preview-multi-name" title={file.fileName}>
-                          {file.title}
-                        </span>
-                        <span className="kino-preview-multi-meta">
-                          {info.duration ? `${info.duration} · ${info.detail}` : info.detail}
-                        </span>
+                    </div>
+
+                    <div className="kino-preview-right">
+                      <SourceBadge
+                        url={singleLocalFile.path}
+                        extractor="Convertisseur"
+                        showLabel={false}
+                      />
+                      <button
+                        type="button"
+                        className="kino-preview-clear"
+                        onClick={clearInputAndPreview}
+                        title={t.input.clearSelection}
+                        aria-label={t.input.removeFileAria}
+                      >
+                        <UiIcon name="cross-small" size={14} />
+                      </button>
+                    </div>
+                  </m.div>
+                </div>
+              )}
+
+              {activePreviewKind === "local" && activeLocalPreviewList.length > 1 && (
+                <div className="kino-preview-card is-multi" aria-live="polite">
+                  <m.div className="kino-preview-card-content is-multi" {...contentMotionProps}>
+                    <div className="kino-preview-multi-head">
+                      <div className="kino-preview-multi-title">
+                        <SourceBadge
+                          url={activeLocalPreviewList[0].path}
+                          extractor="Convertisseur"
+                          showLabel={false}
+                        />
+                        <span>{t.input.multiSelectedCount(activeLocalPreviewList.length)}</span>
                       </div>
                       <button
                         type="button"
                         className="kino-preview-clear"
-                        tabIndex={showPreview ? 0 : -1}
-                        onClick={() => onRemoveLocalFile(file.path)}
-                        title={t.input.removeFileTooltip(file.fileName)}
-                        aria-label={t.input.removeFileTooltip(file.fileName)}
+                        onClick={clearInputAndPreview}
+                        title={t.input.removeAllFiles}
+                        aria-label={t.input.removeAllFiles}
                       >
                         <UiIcon name="cross-small" size={14} />
                       </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+                    </div>
 
-          {activePreviewKind === "error" && activeErrorPreview && (
-            <div className="kino-preview-card is-error" role="alert" aria-live="assertive">
-              <div className="kino-preview-error-icon" aria-hidden="true">
-                <UiIcon name="exclamation" size={16} />
-              </div>
-
-              <div className="kino-preview-info">
-                <p className="kino-preview-title is-error">{activeErrorPreview.title}</p>
-                <p className="kino-preview-error-desc" title={activeErrorPreview.raw}>
-                  {activeErrorPreview.message}
-                </p>
-              </div>
-
-              <div className="kino-preview-right">
-                {isValidProbeableUrl(trimmed) && (
-                  <button
-                    type="button"
-                    className="kino-preview-retry"
-                    tabIndex={showPreview ? 0 : -1}
-                    onClick={() => runAutoProbe(trimmed).catch(() => {})}
-                    title={t.input.retryLinkTitle}
-                  >
-                    {t.input.retry}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.clearLinkAria}
-                  aria-label={t.input.clearErrorAria}
-                >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activePreviewKind === "local-skeleton" && (
-            <div
-              className="kino-preview-card is-probing"
-              aria-live="polite"
-              aria-busy="true"
-              aria-label={t.input.probeProgressAria}
-            >
-              <div className="kino-preview-thumb is-landscape">
-                <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-              </div>
-
-              <div className="kino-preview-info">
-                <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                <div className="kino-preview-meta">
-                  <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                  <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                  <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
-                </div>
-              </div>
-
-              <div className="kino-preview-right">
-                <SourceBadge url="local" extractor="Convertisseur" showLabel={false} />
-              </div>
-            </div>
-          )}
-
-          {activePreviewKind === "url" && activeUrlPreview && (
-            <div
-              className={`kino-preview-card ${activeUrlPreview.probing ? "is-probing" : ""}`}
-              aria-live="polite"
-              aria-busy={activeUrlPreview.probing || undefined}
-            >
-              <div className={`kino-preview-thumb ${previewThumbVariant}`}>
-                {activeUrlPreview.thumbnail && !previewImgErr ? (
-                  <>
-                    {!previewImgLoaded && (
-                      <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                    )}
-                    <img
-                      src={activeUrlPreview.thumbnail}
-                      alt=""
-                      className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
-                      onLoad={() => setPreviewImgLoaded(true)}
-                      onError={() => setPreviewImgErr(true)}
-                    />
-                  </>
-                ) : activeUrlPreview.probing ? (
-                  <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
-                ) : (
-                  <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
-                    {activeUrlPreview.extractor || t.input.mediaFallback}
-                  </div>
-                )}
-              </div>
-
-              <div className="kino-preview-info">
-                {activeUrlPreview.title ? (
-                  <p
-                    className="kino-preview-title kino-field-reveal"
-                    title={activeUrlPreview.title}
-                  >
-                    {activeUrlPreview.title}
-                  </p>
-                ) : (
-                  <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
-                )}
-
-                <div className="kino-preview-meta">
-                  {previewDuration ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="clock" size={12} />
-                      <span>{previewDuration}</span>
-                    </span>
-                  ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                  ) : null}
-
-                  {previewSizeLabel ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="disk" size={11} />
-                      <span>{previewSizeLabel}</span>
-                    </span>
-                  ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                  ) : null}
-
-                  {activeUrlPreview.uploader ? (
-                    <span
-                      className="kino-preview-meta-text kino-field-reveal"
-                      title={activeUrlPreview.uploader}
+                    <ul
+                      className="kino-preview-multi-list kino-scroll"
+                      data-lenis-prevent
+                      aria-label={t.input.selectedFilesAria}
                     >
-                      {activeUrlPreview.uploader}
-                    </span>
-                  ) : activeUrlPreview.releaseYear ? (
-                    <span className="kino-preview-meta-item kino-field-reveal">
-                      <UiIcon name="calendar" size={12} />
-                      <span>{activeUrlPreview.releaseYear}</span>
-                    </span>
-                  ) : activeUrlPreview.probing ? (
-                    <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
-                  ) : null}
+                      {activeLocalPreviewList.map((file) => {
+                        const info = buildLocalFileMetaParts(file, lang);
+                        return (
+                          <li key={file.path} className="kino-preview-multi-row">
+                            <div className="kino-preview-mini-thumb">
+                              {file.thumbnail ? (
+                                <img src={file.thumbnail} alt="" className="kino-preview-thumb-img" />
+                              ) : (
+                                <span className="kino-preview-mini-ext" aria-hidden="true">
+                                  {file.sourceExt}
+                                </span>
+                              )}
+                            </div>
+                            <div className="kino-preview-multi-info">
+                              <span className="kino-preview-multi-name" title={file.fileName}>
+                                {file.title}
+                              </span>
+                              <span className="kino-preview-multi-meta">
+                                {info.duration ? `${info.duration} · ${info.detail}` : info.detail}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="kino-preview-clear"
+                              onClick={() => onRemoveLocalFile(file.path)}
+                              title={t.input.removeFileTooltip(file.fileName)}
+                              aria-label={t.input.removeFileTooltip(file.fileName)}
+                            >
+                              <UiIcon name="cross-small" size={14} />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </m.div>
                 </div>
-              </div>
+              )}
 
-              <div className="kino-preview-right">
-                <SourceBadge
-                  url={activeUrlPreview.url}
-                  extractor={activeUrlPreview.extractor}
-                  referer={activeUrlPreview.referer}
-                  showLabel={false}
-                />
-                <button
-                  type="button"
-                  className="kino-preview-clear"
-                  tabIndex={showPreview ? 0 : -1}
-                  onClick={clearInputAndPreview}
-                  title={t.input.clearSelection}
-                  aria-label={t.input.clearLinkAria}
+              {activePreviewKind === "error" && activeErrorPreview && (
+                <div className="kino-preview-card is-error" role="alert" aria-live="assertive">
+                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
+                    <div className="kino-preview-error-icon" aria-hidden="true">
+                      <UiIcon name="exclamation" size={16} />
+                    </div>
+
+                    <div className="kino-preview-info">
+                      <p className="kino-preview-title is-error">{activeErrorPreview.title}</p>
+                      <p className="kino-preview-error-desc" title={activeErrorPreview.raw}>
+                        {activeErrorPreview.message}
+                      </p>
+                    </div>
+
+                    <div className="kino-preview-right">
+                      {isValidProbeableUrl(trimmed) && (
+                        <button
+                          type="button"
+                          className="kino-preview-retry"
+                          onClick={() => runAutoProbe(trimmed).catch(() => {})}
+                          title={t.input.retryLinkTitle}
+                        >
+                          {t.input.retry}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="kino-preview-clear"
+                        onClick={clearInputAndPreview}
+                        title={t.input.clearLinkAria}
+                        aria-label={t.input.clearErrorAria}
+                      >
+                        <UiIcon name="cross-small" size={14} />
+                      </button>
+                    </div>
+                  </m.div>
+                </div>
+              )}
+
+              {activePreviewKind === "local-skeleton" && (
+                <div
+                  className="kino-preview-card is-probing"
+                  aria-live="polite"
+                  aria-busy="true"
+                  aria-label={t.input.probeProgressAria}
                 >
-                  <UiIcon name="cross-small" size={14} />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
+                    <div className="kino-preview-thumb is-landscape">
+                      <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                    </div>
+
+                    <div className="kino-preview-info">
+                      <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                      <div className="kino-preview-meta">
+                        <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                        <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                        <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
+                      </div>
+                    </div>
+
+                    <div className="kino-preview-right">
+                      <SourceBadge url="local" extractor="Convertisseur" showLabel={false} />
+                    </div>
+                  </m.div>
+                </div>
+              )}
+
+              {activePreviewKind === "url" && activeUrlPreview && (
+                <div
+                  className={`kino-preview-card ${activeUrlPreview.probing ? "is-probing" : ""}`}
+                  aria-live="polite"
+                  aria-busy={activeUrlPreview.probing || undefined}
+                >
+                  <m.div className="kino-preview-card-content" {...contentMotionProps}>
+                    <div className={`kino-preview-thumb ${previewThumbVariant}`}>
+                      {activeUrlPreview.thumbnail && !previewImgErr ? (
+                        <>
+                          {!previewImgLoaded && (
+                            <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                          )}
+                          <img
+                            src={activeUrlPreview.thumbnail}
+                            alt=""
+                            className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
+                            onLoad={() => setPreviewImgLoaded(true)}
+                            onError={() => setPreviewImgErr(true)}
+                          />
+                        </>
+                      ) : activeUrlPreview.probing ? (
+                        <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
+                      ) : (
+                        <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
+                          {activeUrlPreview.extractor || t.input.mediaFallback}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="kino-preview-info">
+                      {activeUrlPreview.title ? (
+                        <p
+                          className="kino-preview-title kino-field-reveal"
+                          title={activeUrlPreview.title}
+                        >
+                          {activeUrlPreview.title}
+                        </p>
+                      ) : (
+                        <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
+                      )}
+
+                      <div className="kino-preview-meta">
+                        {previewDuration ? (
+                          <span className="kino-preview-meta-item kino-field-reveal">
+                            <UiIcon name="clock" size={12} />
+                            <span>{previewDuration}</span>
+                          </span>
+                        ) : activeUrlPreview.probing ? (
+                          <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
+                        ) : null}
+
+                        {previewSizeLabel ? (
+                          <span className="kino-preview-meta-item kino-field-reveal">
+                            <UiIcon name="disk" size={11} />
+                            <span>{previewSizeLabel}</span>
+                          </span>
+                        ) : activeUrlPreview.probing ? (
+                          <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
+                        ) : null}
+
+                        {activeUrlPreview.uploader ? (
+                          <span
+                            className="kino-preview-meta-text kino-field-reveal"
+                            title={activeUrlPreview.uploader}
+                          >
+                            {activeUrlPreview.uploader}
+                          </span>
+                        ) : activeUrlPreview.releaseYear ? (
+                          <span className="kino-preview-meta-item kino-field-reveal">
+                            <UiIcon name="calendar" size={12} />
+                            <span>{activeUrlPreview.releaseYear}</span>
+                          </span>
+                        ) : activeUrlPreview.probing ? (
+                          <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="kino-preview-right">
+                      <SourceBadge
+                        url={activeUrlPreview.url}
+                        extractor={activeUrlPreview.extractor}
+                        referer={activeUrlPreview.referer}
+                        showLabel={false}
+                      />
+                      <button
+                        type="button"
+                        className="kino-preview-clear"
+                        onClick={clearInputAndPreview}
+                        title={t.input.clearSelection}
+                        aria-label={t.input.clearLinkAria}
+                      >
+                        <UiIcon name="cross-small" size={14} />
+                      </button>
+                    </div>
+                  </m.div>
+                </div>
+              )}
+              </m.div>
+            )}
+          </AnimatePresence>
+        </LazyMotion>
       </div>
 
       <form
