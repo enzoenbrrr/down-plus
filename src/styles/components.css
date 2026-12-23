@@ -825,13 +825,12 @@
     inline-size: 100%;
     min-block-size: 56px;
     max-block-size: 56px;
-    border-radius: 32px;
+    border-radius: var(--radius-lg);
     transform-origin: center bottom;
     translate: 0 10px;
     scale: 0.14 0.56;
     transition:
       scale 0.44s cubic-bezier(0.4, 0, 0.2, 1) 0s,
-      border-radius 0.42s var(--ease-smooth) 0s,
       translate 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s,
       max-block-size 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s;
   }
@@ -845,8 +844,7 @@
     transition:
       translate 0.6s cubic-bezier(0.32, 0.06, 0.18, 1) 0s,
       max-block-size 0.6s cubic-bezier(0.32, 0.06, 0.18, 1) 0s,
-      scale 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.22s,
-      border-radius 0.52s var(--ease-smooth) 0.24s;
+      scale 0.64s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
   }
 
   .kino-preview-card {

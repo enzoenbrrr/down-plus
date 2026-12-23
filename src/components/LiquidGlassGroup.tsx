@@ -1,11 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Liquid } from "liquid-gooey";
 
 interface LiquidGlassGroupProps {
   className?: string;
-  /** Goo blur sigma in px — controls bridging distance between input and preview card. */
+  /** Whether the detaching preload card is currently open (drives the smooth liquid blur envelope). */
+  isOpen: boolean;
+  /** Peak goo blur sigma in px during liquid detachment/reabsorption. */
   blur?: number;
-  /** Alpha-contrast slope — higher gives crisper edges once separated. */
+  /** Alpha-contrast slope — higher gives crisper edges. */
   contrast?: number;
   /** Translucent glass fill rendered on the masked backdrop-filter surface. */
   glassFill?: string;
@@ -14,21 +16,26 @@ interface LiquidGlassGroupProps {
   children: ReactNode;
 }
 
+const REST_BLUR = 0.35;
+
 /**
- * Combines `liquid-gooey` (libraries.dev/gooey) spring-driven SVG metaball silhouettes
- * with a live masked `backdrop-filter: blur(28px) saturate(170%)` frosted-glass surface
- * and a continuous 1px SVG glass border that flows through the liquid bridge as the
- * preload card detaches from the top of the input.
+ * Combines `liquid-gooey` (libraries.dev/gooey) SVG metaball silhouettes with a live
+ * masked `backdrop-filter: blur(28px) saturate(170%)` frosted-glass surface and a
+ * continuous 1px SVG glass border. Dynamically envelopes the goo blur during open/close
+ * so both cards settle with razor-sharp, identical 16px corners matching the base design.
  */
 export function LiquidGlassGroup({
   className = "",
+  isOpen,
   blur = 8.5,
-  contrast = 26,
+  contrast = 27,
   glassFill = "rgb(20 20 20 / 0.38)",
   borderColor = "rgb(255 255 255 / 0.08)",
   children,
 }: LiquidGlassGroupProps) {
   const groupRef = useRef<HTMLDivElement>(null);
+  const prevOpenRef = useRef<boolean | null>(null);
+  const blurValRef = useRef<number>(REST_BLUR);
   const borderFilterId = `kino-goo-border-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [refs, setRefs] = useState<{ silId: string; maskId: string }>({
     silId: "",
@@ -48,6 +55,13 @@ export function LiquidGlassGroup({
       setRefs((prev) =>
         prev.silId === silId && prev.maskId === maskId ? prev : { silId, maskId }
       );
+      // Keep corners razor-sharp at rest on initial mount
+      const blurNode = el.querySelector<SVGFEGaussianBlurElement>(
+        'svg[data-gooey-svg] filter feGaussianBlur[result="blur"]'
+      );
+      if (blurNode) {
+        blurNode.setAttribute("stdDeviation", String(blurValRef.current));
+      }
     };
 
     const measure = () => {
@@ -63,6 +77,82 @@ export function LiquidGlassGroup({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Animate goo blur sigma smoothly ONLY during open/close liquid transition, then settle back
+  // to REST_BLUR so both cards keep exact, identical 16px corners when idle.
+  useEffect(() => {
+    const el = groupRef.current;
+    if (!el) return;
+    const blurNode = el.querySelector<SVGFEGaussianBlurElement>(
+      'svg[data-gooey-svg] filter feGaussianBlur[result="blur"]'
+    );
+    if (!blurNode) return;
+
+    // First mount: stay crisp at rest without flashing goo blur
+    if (prevOpenRef.current === null) {
+      prevOpenRef.current = isOpen;
+      blurValRef.current = REST_BLUR;
+      blurNode.setAttribute("stdDeviation", String(REST_BLUR));
+      return;
+    }
+
+    if (prevOpenRef.current === isOpen) return;
+    prevOpenRef.current = isOpen;
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      blurValRef.current = REST_BLUR;
+      blurNode.setAttribute("stdDeviation", String(REST_BLUR));
+      return;
+    }
+
+    const startVal = blurValRef.current;
+    const startTime = performance.now();
+    const opening = isOpen;
+    const totalMs = opening ? 880 : 820;
+    let rafId = 0;
+
+    const smoothstep = (x: number) => {
+      const t = Math.max(0, Math.min(1, x));
+      return t * t * (3 - 2 * t);
+    };
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      let val: number;
+      if (opening) {
+        if (elapsed < 70) {
+          val = startVal + (blur - startVal) * smoothstep(elapsed / 70);
+        } else if (elapsed < 420) {
+          val = blur;
+        } else {
+          val = blur + (REST_BLUR - blur) * smoothstep((elapsed - 420) / (totalMs - 420));
+        }
+      } else {
+        if (elapsed < 190) {
+          val = startVal + (blur - startVal) * smoothstep(elapsed / 190);
+        } else if (elapsed < 600) {
+          val = blur;
+        } else {
+          val = blur + (REST_BLUR - blur) * smoothstep((elapsed - 600) / (totalMs - 600));
+        }
+      }
+
+      blurValRef.current = val;
+      blurNode.setAttribute("stdDeviation", val.toFixed(2));
+
+      if (elapsed < totalMs) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        blurValRef.current = REST_BLUR;
+        blurNode.setAttribute("stdDeviation", String(REST_BLUR));
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isOpen, blur]);
 
   const pad = 48;
 
