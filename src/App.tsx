@@ -73,6 +73,15 @@ const FALLBACK_SETTINGS: AppSettings = {
   customFfmpegPath: null,
 };
 
+function pickRandomHeroTitleIndex(prev: number, count: number): number {
+  if (count <= 1) return 0;
+  if (prev < 0) return Math.floor(Math.random() * count);
+  const offset = 1 + Math.floor(Math.random() * (count - 1));
+  return (prev + offset) % count;
+}
+
+const HERO_TITLE_COUNT = TRANSLATIONS.fr.home.heroTitles.length;
+
 export function App() {
   const [section, setSection] = useState<NavSection>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -80,6 +89,10 @@ export function App() {
     if (tab === "history" || tab === "settings") return tab;
     return "home";
   });
+
+  const [heroTitleIndex, setHeroTitleIndex] = useState<number>(() =>
+    pickRandomHeroTitleIndex(-1, HERO_TITLE_COUNT)
+  );
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -665,11 +678,16 @@ export function App() {
   }, []);
 
   const handleGoHome = useCallback(() => {
+    setScrollToUpdatesNonce(0);
+    setHeroTitleIndex((prev) => pickRandomHeroTitleIndex(prev, HERO_TITLE_COUNT));
     setSection("home");
   }, []);
 
   const handleSelectSection = useCallback((nextSection: NavSection) => {
     setScrollToUpdatesNonce(0);
+    if (nextSection === "home") {
+      setHeroTitleIndex((prev) => pickRandomHeroTitleIndex(prev, HERO_TITLE_COUNT));
+    }
     setSection(nextSection);
   }, []);
 
@@ -1013,6 +1031,7 @@ export function App() {
             key="view-home"
             downloads={sessionDownloads}
             reducedAnimations={settings.reducedAnimations}
+            heroTitleIndex={heroTitleIndex}
             mode={mode}
             quality={quality}
             fps={fps}

@@ -16,6 +16,7 @@ import { InputBar } from "./InputBar";
 interface HomeViewProps {
   downloads: DownloadItem[];
   reducedAnimations: boolean;
+  heroTitleIndex: number;
   mode: MediaMode;
   quality: string;
   fps: string;
@@ -49,6 +50,7 @@ interface HomeViewProps {
 export function HomeView({
   downloads,
   reducedAnimations,
+  heroTitleIndex,
   mode,
   quality,
   fps,
@@ -126,11 +128,15 @@ export function HomeView({
   // Launch Home State (Figma 1:2) — no opacity/transform wrapper on .hero-home so
   // InputBar's backdrop-filter blur stays active immediately from frame 0
   if (downloads.length === 0) {
+    const heroTitle =
+      t.home.heroTitles[heroTitleIndex % t.home.heroTitles.length] ?? t.home.heroTitles[0];
     return (
       <section className="hero-home" key="hero-home" aria-label={t.home.ariaHome}>
         <HomeBackdrop reducedAnimations={reducedAnimations} />
         <div className="hero-center">
-          <h1 className="hero-title">{t.home.heroTitle}</h1>
+          <h1 key={heroTitleIndex} className="hero-title">
+            {heroTitle}
+          </h1>
           <div className="hero-input-wrap">{inputBarElement}</div>
         </div>
       </section>

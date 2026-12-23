@@ -17,7 +17,7 @@ export interface Translations {
   home: {
     ariaHome: string;
     ariaDownloads: string;
-    heroTitle: string;
+    heroTitles: readonly string[];
     inProgress: string;
     completed: string;
     hideCompleted: string;
@@ -269,7 +269,16 @@ const FR: Translations = {
   home: {
     ariaHome: "Accueil DOWN+",
     ariaDownloads: "Téléchargements en cours",
-    heroTitle: "Une vidéo vous donne envie ?",
+    heroTitles: [
+      "Une vidéo vous donne envie ?",
+      "Une pépite à mettre de côté ?",
+      "Un coup de cœur à garder ?",
+      "Une musique à garder sous la main ?",
+      "On télécharge quoi aujourd’hui ?",
+      "Qu’est-ce qu’on enregistre ?",
+      "Un lien en tête ?",
+      "Un fichier à convertir ?",
+    ],
     inProgress: "En cours",
     completed: "Terminé(s)",
     hideCompleted: "Masquer les terminés",
@@ -524,7 +533,16 @@ const EN: Translations = {
   home: {
     ariaHome: "DOWN+ Home",
     ariaDownloads: "Active downloads",
-    heroTitle: "Found a video you love?",
+    heroTitles: [
+      "Found a video you love?",
+      "A hidden gem to set aside?",
+      "A favorite worth keeping?",
+      "A track to keep on hand?",
+      "What are we downloading today?",
+      "What shall we save?",
+      "Got a link in mind?",
+      "Got a file to convert?",
+    ],
     inProgress: "In progress",
     completed: "Completed",
     hideCompleted: "Hide completed",
@@ -781,7 +799,16 @@ const RU: Translations = {
   home: {
     ariaHome: "Главная DOWN+",
     ariaDownloads: "Активные загрузки",
-    heroTitle: "Нашли классное видео?",
+    heroTitles: [
+      "Нашли классное видео?",
+      "Нашли что-то стоящее?",
+      "Сохраним любимое?",
+      "Трек всегда под рукой?",
+      "Что скачаем сегодня?",
+      "Что запишем на этот раз?",
+      "Есть ссылка на примете?",
+      "Нужно конвертировать файл?",
+    ],
     inProgress: "В процессе",
     completed: "Завершено",
     hideCompleted: "Скрыть завершённые",
