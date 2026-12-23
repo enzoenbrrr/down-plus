@@ -1725,7 +1725,7 @@ export const InputBar = memo(function InputBar({
         {...(!showPreview ? ({ inert: "" } as Record<string, string>) : {})}
       >
         <div className="kino-preview-slot-inner">
-          <Liquid.Item observe radius={16}>
+          <Liquid.Item observe radius={20}>
           <div
             className={`kino-preview-blob ${showPreview ? "is-open" : ""} ${canClickPreviewToSubmit ? "is-clickable" : ""}`}
             role={canClickPreviewToSubmit ? "button" : undefined}
@@ -2011,7 +2011,7 @@ export const InputBar = memo(function InputBar({
         </div>
       </div>
 
-      <Liquid.Item observe radius={16}>
+      <Liquid.Item observe radius={20}>
       <form
         className={`kino-input-card ${isBusy ? "is-probing" : ""} ${hasReadySubmission ? "is-ready" : ""} ${showErrorPreview ? "is-error" : ""} ${dragActive ? "is-drag-active" : ""}`}
         onSubmit={handleFormSubmit}
