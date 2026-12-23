@@ -1745,13 +1745,15 @@
     gap: 2px;
     padding: 6px;
     border-radius: var(--radius-md);
-    border: 1px solid rgb(255 255 255 / 0.15);
-    background-color: rgb(24 24 24 / 0.86);
+    border: 1px solid rgb(255 255 255 / 0.16);
+    background-color: rgb(22 22 22 / 0.46);
     background-clip: padding-box;
-    backdrop-filter: blur(28px) saturate(165%);
-    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
     color: var(--kino-text);
-    box-shadow: var(--shadow-popover);
+    box-shadow:
+      var(--shadow-popover),
+      inset 0 1px 0 rgb(255 255 255 / 0.06);
     min-inline-size: 148px;
     opacity: 0;
     transition-property: opacity, transform, display, overlay;
@@ -2871,9 +2873,9 @@
   }
 
   .kino-select-popover {
-    background-color: rgb(24 24 24 / 0.54);
-    backdrop-filter: blur(26px) saturate(165%);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
+    background-color: rgb(22 22 22 / 0.48);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
     min-inline-size: 148px;
     max-block-size: 260px;
     overflow-y: auto;
