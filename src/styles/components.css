@@ -384,29 +384,11 @@
   }
 
   .kino-nav-item.is-update-btn {
-    margin-block-start: 4px;
-    background-color: rgb(255 206 137 / 0.075);
-    color: rgb(255 244 226 / 0.92);
     animation: kino-view-fade-up var(--dur-med) var(--ease-smooth) both;
   }
 
-  .kino-nav-item.is-update-btn::before {
-    border-color: rgb(255 206 137 / 0.22);
-  }
-
   .kino-nav-item.is-update-btn .kino-update-refresh-icon {
-    color: var(--kino-accent);
     transition: transform var(--dur-slow) var(--ease-smooth);
-  }
-
-  .kino-nav-item.is-update-btn:hover {
-    background-color: rgb(255 206 137 / 0.14);
-    color: #ffffff;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
-  }
-
-  .kino-nav-item.is-update-btn:hover::before {
-    border-color: rgb(255 206 137 / 0.4);
   }
 
   .kino-nav-item.is-update-btn:hover .kino-update-refresh-icon {
