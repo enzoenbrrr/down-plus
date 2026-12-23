@@ -796,10 +796,10 @@
     grid-template-rows: 0fr;
     margin-block-end: 0;
     pointer-events: none;
-    /* Closing: let card contract into a centered droplet first, then reabsorb into top-center */
+    /* Closing: snappy contraction into centered droplet, then quick reabsorption into top-center */
     transition:
-      grid-template-rows 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s,
-      margin-block-end 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s;
+      grid-template-rows 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s,
+      margin-block-end 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s;
   }
 
   .kino-preview-slot.is-open {
@@ -830,9 +830,9 @@
     translate: 0 10px;
     scale: 0.14 0.56;
     transition:
-      scale 0.44s cubic-bezier(0.4, 0, 0.2, 1) 0s,
-      translate 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s,
-      max-block-size 0.54s cubic-bezier(0.42, 0.04, 0.2, 1) 0.2s;
+      scale 0.24s cubic-bezier(0.4, 0, 0.2, 1) 0s,
+      translate 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s,
+      max-block-size 0.28s cubic-bezier(0.42, 0.04, 0.2, 1) 0.1s;
   }
 
   .kino-preview-blob.is-open {
@@ -860,7 +860,7 @@
     overflow: clip;
     opacity: 0;
     transition:
-      opacity 0.16s var(--ease-gentle) 0s,
+      opacity 0.1s var(--ease-gentle) 0s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 
