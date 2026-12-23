@@ -16,7 +16,7 @@
   </a>
   &nbsp;
   <a href="https://github.com/enzoenbrrr/down-plus/releases">
-    <img src="https://img.shields.io/badge/%D0%91%D0%B5%D1%82%D0%B0-v26.12.23--beta.2-141414?style=for-the-badge&labelColor=1e1e1e" alt="Бета-версия" />
+    <img src="https://img.shields.io/badge/%D0%91%D0%B5%D1%82%D0%B0-v26.12.23--beta.3-141414?style=for-the-badge&labelColor=1e1e1e" alt="Бета-версия" />
   </a>
 </p>
 
@@ -132,7 +132,7 @@
 
 ## Установка
 
-1. Скачайте [**`DOWN-plus_26.12.23-beta.2_x64-setup.exe`**](https://github.com/enzoenbrrr/down-plus/releases/latest) *(Windows 10/11 — ~3,5 МБ, без прав администратора)*.
+1. Скачайте [**`DOWN-plus_26.12.23-beta.3_x64-setup.exe`**](https://github.com/enzoenbrrr/down-plus/releases/latest) *(Windows 10/11 — ~3,5 МБ, без прав администратора)*.
 2. Запустите установщик *(если появится SmartScreen: **Подробнее → Выполнить в любом случае**)*.
 3. При первом запуске DOWN+ установит `yt-dlp`, `FFmpeg` и `Deno` **в один клик**, если их нет на ПК.
 

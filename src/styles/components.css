@@ -1,4 +1,5 @@
 @layer components {
+
   /* ==========================================================================
      Flaticon UIcons Optical & Geometric Centering
      ========================================================================== */
@@ -181,8 +182,8 @@
       transform var(--dur-fast) var(--ease-smooth);
   }
 
-  .kino-sidebar-toggle-btn > svg,
-  .kino-sidebar-toggle-btn > .ui-icon {
+  .kino-sidebar-toggle-btn>svg,
+  .kino-sidebar-toggle-btn>.ui-icon {
     display: inline-flex;
   }
 
@@ -321,9 +322,9 @@
     transition: transform var(--dur-med) var(--ease-smooth), opacity var(--dur-fast) var(--ease-gentle);
   }
 
-  .kino-nav-icon-slot > svg,
-  .kino-nav-icon-slot > img,
-  .kino-nav-icon-slot > .ui-icon {
+  .kino-nav-icon-slot>svg,
+  .kino-nav-icon-slot>img,
+  .kino-nav-icon-slot>.ui-icon {
     display: inline-flex;
     transition:
       color var(--dur-med) var(--ease-smooth),
@@ -343,9 +344,11 @@
     0% {
       transform: rotate(0deg) scale(1);
     }
+
     60% {
       transform: rotate(-376deg) scale(1.07);
     }
+
     100% {
       transform: rotate(-360deg) scale(1);
     }
@@ -376,8 +379,7 @@
   }
 
   .kino-nav-icon-amber {
-    filter: brightness(0) saturate(100%) invert(86%) sepia(35%) saturate(656%)
-      hue-rotate(334deg) brightness(104%) contrast(101%);
+    filter: brightness(0) saturate(100%) invert(86%) sepia(35%) saturate(656%) hue-rotate(334deg) brightness(104%) contrast(101%);
   }
 
   .kino-nav-dot {
@@ -407,11 +409,13 @@
   }
 
   @keyframes kino-dot-pulse {
+
     0%,
     100% {
       opacity: 1;
       box-shadow: 0 0 8px rgb(255 206 137 / 0.72);
     }
+
     50% {
       opacity: 0.55;
       box-shadow: 0 0 13px rgb(255 206 137 / 0.95);
@@ -462,13 +466,13 @@
       transform var(--dur-fast) var(--ease-smooth);
   }
 
-  .kino-github-btn > svg {
+  .kino-github-btn>svg {
     display: block;
     transform: translateY(0.5px);
     transition: transform 0.46s cubic-bezier(0.34, 1.5, 0.64, 1);
   }
 
-  .kino-github-btn:hover > svg {
+  .kino-github-btn:hover>svg {
     transform: translateY(0.5px) rotate(-8deg) scale(1.1);
   }
 
@@ -533,6 +537,7 @@
       opacity: 0;
       transform: translate3d(0, 14px, 0);
     }
+
     to {
       opacity: 1;
       transform: none;
@@ -544,6 +549,7 @@
       opacity: 0;
       transform: translate3d(0, 16px, 0) scale(0.992);
     }
+
     to {
       opacity: 1;
       transform: none;
@@ -591,12 +597,10 @@
   .home-backdrop-vignette {
     position: absolute;
     inset: 0;
-    background: radial-gradient(
-      ellipse 78% 72% at 50% 50%,
-      transparent 35%,
-      rgb(11 11 11 / 0.55) 82%,
-      rgb(11 11 11 / 0.88) 100%
-    );
+    background: radial-gradient(ellipse 78% 72% at 50% 50%,
+        transparent 35%,
+        rgb(11 11 11 / 0.55) 82%,
+        rgb(11 11 11 / 0.88) 100%);
   }
 
   .hero-center {
@@ -651,8 +655,8 @@
       animation: kino-glass-rise var(--dur-slower) var(--ease-smooth) both;
     }
 
-    .hero-home .kino-input-card > .kino-input-row,
-    .hero-home .kino-input-card > .kino-input-options {
+    .hero-home .kino-input-card>.kino-input-row,
+    .hero-home .kino-input-card>.kino-input-options {
       animation: kino-content-fade var(--dur-slow) var(--ease-smooth) 0.08s backwards;
     }
   }
@@ -661,6 +665,7 @@
     from {
       transform: translate3d(0, 14px, 0) scale(0.99);
     }
+
     to {
       transform: translate3d(0, 0, 0) scale(1);
     }
@@ -670,6 +675,7 @@
     from {
       opacity: 0;
     }
+
     to {
       opacity: 1;
     }
@@ -765,7 +771,7 @@
 
   /* Hide raw opaque white liquid-gooey source SVG from painting directly while keeping
      its filtered <g id="...-sil"> intact as the <use> target for mask & border layers */
-  .kino-goo-group > svg[data-gooey-svg] {
+  .kino-goo-group>svg[data-gooey-svg] {
     opacity: 0;
   }
 
@@ -885,14 +891,12 @@
     position: absolute;
     inset: 0;
     transform: translate3d(-100%, 0, 0);
-    background: linear-gradient(
-      105deg,
-      transparent 16%,
-      rgb(255 206 137 / 0.1) 42%,
-      rgb(255 255 255 / 0.14) 50%,
-      rgb(255 206 137 / 0.08) 58%,
-      transparent 84%
-    );
+    background: linear-gradient(105deg,
+        transparent 16%,
+        rgb(255 206 137 / 0.1) 42%,
+        rgb(255 255 255 / 0.14) 50%,
+        rgb(255 206 137 / 0.08) 58%,
+        transparent 84%);
     animation: kino-skeleton-sweep 1.55s var(--ease-gentle) infinite;
     will-change: transform;
   }
@@ -951,6 +955,7 @@
     0% {
       transform: translate3d(-100%, 0, 0);
     }
+
     100% {
       transform: translate3d(100%, 0, 0);
     }
@@ -961,6 +966,7 @@
       opacity: 0;
       transform: translate3d(0, 2px, 0);
     }
+
     to {
       opacity: 1;
       transform: translate3d(0, 0, 0);
@@ -985,11 +991,9 @@
 
   .kino-preview-card.is-error {
     background-color: rgb(32 14 17 / 0.34);
-    background-image: radial-gradient(
-      circle at 0% 50%,
-      rgb(255 108 108 / 0.16),
-      transparent 54%
-    );
+    background-image: radial-gradient(circle at 0% 50%,
+        rgb(255 108 108 / 0.16),
+        transparent 54%);
   }
 
   .kino-preview-error-icon {
@@ -1374,11 +1378,9 @@
     padding: 12px 12px 14px 13px;
     border-radius: 14px;
     background-color: rgb(20 20 22 / 0.74);
-    background-image: radial-gradient(
-      circle at 0% 0%,
-      rgb(255 106 106 / 0.14),
-      transparent 56%
-    );
+    background-image: radial-gradient(circle at 0% 0%,
+        rgb(255 106 106 / 0.14),
+        transparent 56%);
     background-clip: padding-box;
     backdrop-filter: blur(26px) saturate(165%);
     -webkit-backdrop-filter: blur(26px) saturate(165%);
@@ -1496,6 +1498,7 @@
       opacity: 0;
       transform: translate3d(22px, -8px, 0) scale(0.96);
     }
+
     to {
       opacity: 1;
       transform: translate3d(0, 0, 0) scale(1);
@@ -1506,6 +1509,7 @@
     from {
       transform: scaleX(1);
     }
+
     to {
       transform: scaleX(0);
     }
@@ -1552,7 +1556,7 @@
       transform var(--dur-fast) var(--ease-smooth);
   }
 
-  .kino-add-file-btn > svg {
+  .kino-add-file-btn>svg {
     display: block;
   }
 
@@ -1703,7 +1707,7 @@
     text-box: trim-both cap alphabetic;
   }
 
-  .kino-option-pills > .kino-option-trigger:first-child {
+  .kino-option-pills>.kino-option-trigger:first-child {
     margin-inline-start: -11px;
   }
 
@@ -1736,7 +1740,7 @@
     user-select: none;
   }
 
-  .kino-option-pills > .kino-option-static:first-child {
+  .kino-option-pills>.kino-option-static:first-child {
     margin-inline-start: -11px;
   }
 
@@ -1963,12 +1967,10 @@
     inset-block-start: 0;
     inset-inline: 0;
     block-size: 38px;
-    background: linear-gradient(
-      to bottom,
-      var(--kino-bg-fade) 0%,
-      rgb(12 12 11 / 0.72) 38%,
-      rgb(12 12 11 / 0) 100%
-    );
+    background: linear-gradient(to bottom,
+        var(--kino-bg-fade) 0%,
+        rgb(12 12 11 / 0.72) 38%,
+        rgb(12 12 11 / 0) 100%);
     pointer-events: none;
     z-index: 15;
   }
@@ -1978,12 +1980,10 @@
     inset-block-end: 0;
     inset-inline: 0;
     block-size: 210px;
-    background: linear-gradient(
-      to top,
-      var(--kino-bg-fade) 24%,
-      rgb(12 12 11 / 0.82) 52%,
-      rgb(12 12 11 / 0) 100%
-    );
+    background: linear-gradient(to top,
+        var(--kino-bg-fade) 24%,
+        rgb(12 12 11 / 0.82) 52%,
+        rgb(12 12 11 / 0) 100%);
     pointer-events: none;
     z-index: 15;
   }
@@ -2399,8 +2399,7 @@
   }
 
   .kino-progress:indeterminate {
-    --progress-bar-animation: progress-bar-indeterminate
-      var(--progress-bar-indeterminate-animation-duration) infinite ease-in-out;
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite ease-in-out;
   }
 
   .kino-progress::-webkit-progress-bar {
@@ -2422,14 +2421,17 @@
   }
 
   @keyframes progress-bar-indeterminate {
+
     from,
     to {
       inline-size: var(--progress-bar-indeterminate-size);
       margin-right: auto;
     }
+
     from {
       translate: -100%;
     }
+
     to {
       translate: 100cqi;
     }
@@ -2641,7 +2643,7 @@
     min-block-size: 44px;
   }
 
-  .panel-header > .kino-btn {
+  .panel-header>.kino-btn {
     margin-block-start: 4px;
   }
 
@@ -3060,9 +3062,7 @@
     --attr-min: 1;
     --attr-max: 32;
     --control-value: 8;
-    --slider-progress: calc(
-      progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
-    );
+    --slider-progress: calc(progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%);
 
     appearance: none;
     inline-size: 100%;
@@ -3076,10 +3076,7 @@
 
   @supports not (opacity: progress(1, 0, 100)) {
     .kino-slider {
-      --slider-progress: calc(
-        (var(--control-value) - var(--attr-min)) /
-          (var(--attr-max) - var(--attr-min)) * 100%
-      );
+      --slider-progress: calc((var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%);
     }
   }
 
@@ -3092,11 +3089,9 @@
     block-size: var(--slider-track-size);
     border: 0;
     border-radius: var(--slider-track-radius);
-    background: linear-gradient(
-      var(--slider-direction),
-      var(--slider-fill-color) var(--slider-progress),
-      var(--slider-track-color) var(--slider-progress)
-    );
+    background: linear-gradient(var(--slider-direction),
+        var(--slider-fill-color) var(--slider-progress),
+        var(--slider-track-color) var(--slider-progress));
   }
 
   .kino-slider::-webkit-slider-thumb {
@@ -3104,9 +3099,7 @@
     appearance: none;
     inline-size: var(--slider-thumb-size);
     block-size: var(--slider-thumb-size);
-    margin-block-start: calc(
-      (var(--slider-track-size) - var(--slider-thumb-size)) / 2
-    );
+    margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
     border: 2px solid var(--kino-accent);
     border-radius: var(--slider-thumb-radius);
     background: var(--slider-thumb-color);
@@ -3272,6 +3265,7 @@
     from {
       opacity: 0;
     }
+
     to {
       opacity: 1;
     }
@@ -3282,6 +3276,7 @@
       opacity: 0;
       transform: translate3d(0, 18px, 0) scale(0.97);
     }
+
     to {
       opacity: 1;
       transform: translate3d(0, 0, 0) scale(1);
@@ -3378,10 +3373,12 @@
   }
 
   @keyframes setup-badge-pulse {
+
     0%,
     100% {
       opacity: 1;
     }
+
     50% {
       opacity: 0.58;
     }
@@ -3541,6 +3538,7 @@
       opacity: 0;
       transform: translate3d(0, 14px, 0) scale(0.97);
     }
+
     to {
       opacity: 1;
       transform: translate3d(0, 0, 0) scale(1);
@@ -3560,6 +3558,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+
     .kino-sidebar,
     .kino-brand,
     .kino-sidebar-toggle-btn,
@@ -3614,7 +3613,7 @@
       transform: none;
     }
 
-    .kino-github-btn:hover > svg {
+    .kino-github-btn:hover>svg {
       transform: translateY(0.5px);
     }
   }
