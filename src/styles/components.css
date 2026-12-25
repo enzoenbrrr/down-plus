@@ -894,7 +894,7 @@
     overflow: clip;
     opacity: 0;
     transition:
-      opacity 0.24s ease-in-out 0s,
+      opacity 0.16s ease-in-out 0s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 
@@ -933,7 +933,7 @@
   .kino-preview-blob.is-open .kino-preview-card {
     opacity: 1;
     transition:
-      opacity 0.3s ease-in-out 0.52s,
+      opacity 0.26s ease-in-out 0.56s,
       background-color var(--dur-med) var(--ease-smooth);
   }
 

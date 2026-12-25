@@ -1714,7 +1714,8 @@ export const InputBar = memo(function InputBar({
     <div className="kino-input-stack">
       <LiquidGlassGroup
         isOpen={showPreview}
-        blur={13}
+        cornerRadius={20}
+        blur={11.5}
         contrast={28}
         glassFill={gooGlassFill}
         borderColor={gooBorderColor}
