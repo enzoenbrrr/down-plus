@@ -112,6 +112,9 @@ impl DownloadManager {
     }
 
     async fn upsert_and_emit(&self, app: &AppHandle, item: &DownloadItem, persist: bool) {
+        if self.cancelled.lock().await.contains(&item.id) {
+            return;
+        }
         let snapshot_to_save = {
             let mut list = self.items.write().await;
             if let Some(existing) = list.iter_mut().find(|x| x.id == item.id) {
@@ -133,13 +136,17 @@ impl DownloadManager {
     }
 
     pub async fn remove_item(&self, app: &AppHandle, id: &str) -> Result<(), String> {
-        self.cancel_item(app, id).await?;
+        let was_active = self.cancel_item_inner(app, id, false).await?;
         let snapshot = {
             let mut list = self.items.write().await;
             list.retain(|x| x.id != id);
             list.clone()
         };
-        self.cancelled.lock().await.remove(id);
+        // Keep `id` in `self.cancelled` while an active pipeline task is still unwinding so
+        // it cannot skip `is_cancelled()` and resurrect a phantom error card after removal.
+        if !was_active {
+            self.cancelled.lock().await.remove(id);
+        }
         tokio::task::spawn_blocking(move || save_history(&snapshot))
             .await
             .map_err(|e| format!("Erreur sauvegarde historique : {e}"))??;
@@ -177,6 +184,16 @@ impl DownloadManager {
     }
 
     pub async fn cancel_item(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        let _ = self.cancel_item_inner(app, id, true).await?;
+        Ok(())
+    }
+
+    async fn cancel_item_inner(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        emit_cancelled_state: bool,
+    ) -> Result<bool, String> {
         {
             let mut cancelled = self.cancelled.lock().await;
             cancelled.insert(id.to_string());
@@ -196,12 +213,14 @@ impl DownloadManager {
             dirs.get(id).cloned()
         };
 
+        let had_active_resources = pid_opt.is_some() || staging_opt.is_some();
+
         if let Some(staging_dir) = staging_opt {
             cleanup_staging_dir_with_retries(&staging_dir).await;
             self.active_staging_dirs.lock().await.remove(id);
         }
 
-        let (updated, snapshot_to_save) = {
+        let (was_active_status, updated, snapshot_to_save) = {
             let mut list = self.items.write().await;
             if let Some(item) = list.iter_mut().find(|x| x.id == id) {
                 if matches!(
@@ -213,22 +232,24 @@ impl DownloadManager {
                     item.speed = None;
                     item.eta = None;
                     let clone = item.clone();
-                    (Some(clone), Some(list.clone()))
+                    (true, Some(clone), Some(list.clone()))
                 } else {
-                    (None, None)
+                    (false, None, None)
                 }
             } else {
-                (None, None)
+                (false, None, None)
             }
         };
 
-        if let Some(item) = updated {
-            let _ = app.emit("download-updated", &item);
+        if emit_cancelled_state {
+            if let Some(item) = updated {
+                let _ = app.emit("download-updated", &item);
+            }
+            if let Some(snapshot) = snapshot_to_save {
+                let _ = tokio::task::spawn_blocking(move || save_history(&snapshot)).await;
+            }
         }
-        if let Some(snapshot) = snapshot_to_save {
-            let _ = tokio::task::spawn_blocking(move || save_history(&snapshot)).await;
-        }
-        Ok(())
+        Ok(had_active_resources || was_active_status)
     }
 
     async fn cleanup_download_staging(&self, id: &str, staging_dir: &Path) {
@@ -610,6 +631,7 @@ impl DownloadManager {
                             artist: item.meta.uploader.as_deref(),
                             referer: item.referer.as_deref(),
                         },
+                        Some((&self.active_pids, &item.id)),
                     )
                     .await;
                 }
@@ -700,6 +722,7 @@ impl DownloadManager {
                                             artist: item.meta.uploader.as_deref(),
                                             referer: item.referer.as_deref(),
                                         },
+                                        Some((&self.active_pids, &item.id)),
                                     )
                                     .await;
                                 }
@@ -842,7 +865,12 @@ impl DownloadManager {
 
         if settings.multithreading_enabled && threads > 1 {
             cmd.args(["--concurrent-fragments", &threads.to_string()]);
-            cmd.args(["--postprocessor-args", &format!("ffmpeg:-threads {threads}")]);
+            cmd.args([
+                "--postprocessor-args",
+                &format!("ffmpeg:-nostdin -threads {threads}"),
+            ]);
+        } else {
+            cmd.args(["--postprocessor-args", "ffmpeg:-nostdin"]);
         }
 
         let fmt_lower = item.format.to_lowercase();
@@ -1086,13 +1114,6 @@ impl DownloadManager {
             return;
         }
 
-        item.status = "encoding".to_string();
-        item.progress = item.progress.max(99.1);
-        item.stage_label = Some("Encodage FFmpeg...".to_string());
-        item.speed = None;
-        item.eta = None;
-        self.upsert_and_emit(app, item, false).await;
-
         let ext = staged_file
             .extension()
             .and_then(|e| e.to_str())
@@ -1105,77 +1126,168 @@ impl DownloadManager {
         } else {
             1
         };
+        let total_secs = item.meta.duration_secs.unwrap_or(0.0);
+        let file_bytes = fs::metadata(staged_file).map(|m| m.len()).unwrap_or(0);
 
-        let mut cmd = hidden_tokio_command(ffmpeg_path);
-        cmd.args(["-y", "-threads", &threads.to_string(), "-i"]);
-        cmd.arg(staged_file);
-        cmd.args(["-map", "0:v:0", "-map", "0:a?"]);
+        item.status = "encoding".to_string();
+        item.progress = 0.0;
+        item.stage_label = Some("Encodage FFmpeg...".to_string());
+        item.speed = None;
+        item.eta = None;
+        self.upsert_and_emit(app, item, false).await;
 
-        if let Some(th) = scale_to_h {
-            let is_portrait = matches!((actual_w, actual_h), (Some(w), Some(h)) if h > w);
-            let vf = if is_portrait {
-                format!("scale={th}:-2:flags=lanczos")
-            } else {
-                format!("scale=-2:{th}:flags=lanczos")
-            };
-            cmd.args(["-vf", &vf]);
-        }
-        if let Some(tf) = cap_to_fps {
-            cmd.args(["-r", &tf.to_string()]);
-        }
+        let is_portrait = matches!((actual_w, actual_h), (Some(w), Some(h)) if h > w);
 
-        if ext == "webm" {
-            cmd.args([
-                "-c:v",
-                "libvpx-vp9",
-                "-crf",
-                "30",
-                "-b:v",
-                "0",
-                "-deadline",
-                "realtime",
-                "-cpu-used",
-                "4",
-                "-c:a",
-                "libopus",
-                "-b:a",
-                "160k",
-            ]);
-        } else {
-            cmd.args([
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "20",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "copy",
-            ]);
-            if ext == "mp4" || ext == "mov" {
-                cmd.args(["-movflags", "+faststart"]);
+        // Try fast audio stream copy first; if container/codec rejects copy (e.g. Opus in MP4), retry with AAC
+        let audio_modes: &[bool] = if ext == "webm" { &[false] } else { &[true, false] };
+        let mut conform_ok = false;
+
+        for &copy_audio in audio_modes {
+            if self.is_cancelled(&item.id).await {
+                let _ = fs::remove_file(&tmp_out);
+                return;
             }
-        }
-        cmd.arg(&tmp_out);
-        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            let _ = fs::remove_file(&tmp_out);
 
-        if let Ok(mut child) = cmd.spawn() {
+            let mut cmd = hidden_tokio_command(ffmpeg_path);
+            cmd.args(["-y", "-nostdin", "-threads", &threads.to_string(), "-i"]);
+            cmd.arg(staged_file);
+            cmd.args(["-map", "0:V:0", "-map", "0:a:0?"]);
+
+            if let Some(th) = scale_to_h {
+                let vf = if is_portrait {
+                    format!("scale={th}:-2:flags=lanczos")
+                } else {
+                    format!("scale=-2:{th}:flags=lanczos")
+                };
+                cmd.args(["-vf", &vf]);
+            }
+            if let Some(tf) = cap_to_fps {
+                cmd.args(["-r", &tf.to_string()]);
+            }
+
+            if ext == "webm" {
+                cmd.args([
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "30",
+                    "-b:v",
+                    "0",
+                    "-deadline",
+                    "realtime",
+                    "-cpu-used",
+                    "5",
+                    "-row-mt",
+                    "1",
+                    "-c:a",
+                    "libopus",
+                    "-b:a",
+                    "160k",
+                ]);
+            } else {
+                cmd.args([
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "21",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]);
+                if copy_audio {
+                    cmd.args(["-c:a", "copy"]);
+                } else {
+                    cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+                }
+                if (ext == "mp4" || ext == "mov") && file_bytes <= 250 * 1024 * 1024 {
+                    cmd.args(["-movflags", "+faststart"]);
+                }
+            }
+
+            cmd.args(["-loglevel", "error", "-progress", "pipe:1", "-nostats"]);
+            cmd.arg(&tmp_out);
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+            let Ok(mut child) = cmd.spawn() else {
+                break;
+            };
             if let Some(pid) = child.id() {
                 self.active_pids.lock().await.insert(item.id.clone(), pid);
             }
+
+            let stdout = child.stdout.take();
+            let stderr_handle = child.stderr.take().map(|err| {
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(err).lines();
+                    while let Ok(Some(_)) = reader.next_line().await {}
+                })
+            });
+
+            let mut last_emit = Instant::now() - Duration::from_millis(200);
+            let mut current_out_secs = 0.0_f64;
+            let mut current_speed_mult: Option<f64> = None;
+
+            if let Some(out) = stdout {
+                let mut reader = BufReader::new(out).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    if let Some(us_str) = line.strip_prefix("out_time_us=") {
+                        if let Ok(us) = us_str.trim().parse::<f64>() {
+                            if us >= 0.0 {
+                                current_out_secs = us / 1_000_000.0;
+                                if total_secs > 0.0 {
+                                    item.progress = ((current_out_secs / total_secs) * 100.0)
+                                        .clamp(0.0, 99.1);
+                                }
+                            }
+                        }
+                    } else if let Some(speed_str) = line.strip_prefix("speed=") {
+                        if let Some(mult) = parse_ffmpeg_speed_multiplier(speed_str) {
+                            current_speed_mult = Some(mult);
+                            item.speed = Some(format!("{mult:.1}x"));
+                        }
+                    } else if line.starts_with("progress=") {
+                        if total_secs > 0.0 {
+                            if let Some(mult) = current_speed_mult {
+                                let rem = (total_secs - current_out_secs).max(0.0) / mult;
+                                item.eta = format_eta_seconds(rem);
+                            }
+                        }
+                        if line.trim() == "progress=end" {
+                            item.progress = item.progress.max(99.1);
+                        }
+                        if last_emit.elapsed().as_millis() >= 140 {
+                            last_emit = Instant::now();
+                            self.upsert_and_emit(app, item, false).await;
+                        }
+                    }
+                }
+            }
+
             let status = child.wait().await;
+            if let Some(h) = stderr_handle {
+                let _ = h.await;
+            }
             self.active_pids.lock().await.remove(&item.id);
+
             if status.map(|s| s.success()).unwrap_or(false)
                 && tmp_out.is_file()
                 && fs::metadata(&tmp_out).map(|m| m.len() > 0).unwrap_or(false)
             {
                 let _ = fs::remove_file(staged_file);
                 let _ = fs::rename(&tmp_out, staged_file);
-            } else {
-                let _ = fs::remove_file(&tmp_out);
+                conform_ok = true;
+                break;
             }
+            let _ = fs::remove_file(&tmp_out);
+        }
+
+        if conform_ok {
+            item.progress = item.progress.max(99.1);
+            item.speed = None;
+            item.eta = None;
+            self.upsert_and_emit(app, item, false).await;
         }
     }
 
@@ -1205,6 +1317,7 @@ impl DownloadManager {
         let mut cmd = hidden_tokio_command(ffmpeg_path);
         cmd.args([
             "-y",
+            "-nostdin",
             "-reconnect",
             "1",
             "-reconnect_streamed",
@@ -1461,6 +1574,7 @@ impl DownloadManager {
         };
 
         if self.is_cancelled(&item.id).await {
+            self.cancelled.lock().await.remove(&item.id);
             return;
         }
 
@@ -1625,6 +1739,7 @@ impl DownloadManager {
                                 artist: None,
                                 referer: None,
                             },
+                            Some((&self.active_pids, &item.id)),
                         )
                         .await;
                     }
@@ -1957,6 +2072,16 @@ fn unique_output_path(output_dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf
 }
 
 fn move_final_file_to_output(src: &Path, output_dir: &Path) -> Result<PathBuf, String> {
+    if !src.is_file() {
+        return Err(
+            "Le fichier temporaire n'existe plus (téléchargement annulé ou interrompu).".to_string(),
+        );
+    }
+    if !output_dir.is_dir() {
+        fs::create_dir_all(output_dir)
+            .map_err(|e| format!("Dossier de sortie inaccessible ({}) : {e}", output_dir.display()))?;
+    }
+
     let file_name = src
         .file_name()
         .ok_or_else(|| "Nom de fichier final introuvable.".to_string())?;
@@ -4134,6 +4259,21 @@ mod tests {
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].1, "https://cdn.sharecloudy.com/v/abc/1080p/seg0.ts");
         assert_eq!(segs[1].1, "https://cdn.sharecloudy.com/abs/seg1.ts");
+    }
+
+    #[test]
+    fn move_final_file_distinguishes_missing_temp_file_from_output_dir() {
+        let root = std::env::temp_dir().join(format!("downplus-move-missing-{}", Uuid::new_v4()));
+        let output = root.join("output");
+        fs::create_dir_all(&output).unwrap();
+        let missing_src = root.join("staging").join("deleted.mp4");
+
+        let err = move_final_file_to_output(&missing_src, &output).unwrap_err();
+        assert!(
+            err.contains("temporaire"),
+            "Expected missing temp file error, got: {err}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

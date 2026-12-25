@@ -10,7 +10,10 @@ use std::time::Duration;
 
 const MAX_COVER_DIMENSION: u32 = 1280;
 const MAX_COVER_DOWNLOAD_BYTES: u64 = 12 * 1024 * 1024;
-const FFMPEG_EMBED_TIMEOUT: Duration = Duration::from_secs(60);
+const FFMPEG_EMBED_TIMEOUT: Duration = Duration::from_secs(120);
+const FASTSTART_MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
+
+pub type PidTracker<'a> = (&'a tokio::sync::Mutex<std::collections::HashMap<String, u32>>, &'a str);
 
 pub struct CoverMetadata<'a> {
     pub title: Option<&'a str>,
@@ -27,6 +30,7 @@ pub async fn ensure_embedded_thumbnail(
     thumb_url: &str,
     ffmpeg_path: Option<&Path>,
     meta: CoverMetadata<'_>,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     if !media_path.is_file() {
         return Ok(false);
@@ -57,6 +61,7 @@ pub async fn ensure_embedded_thumbnail(
         width,
         height,
         meta,
+        pid_tracker,
     )
     .await
 }
@@ -69,6 +74,7 @@ pub async fn ensure_embedded_thumbnail_from_bytes(
     raw_image_bytes: &[u8],
     ffmpeg_path: Option<&Path>,
     meta: CoverMetadata<'_>,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     if !media_path.is_file() || raw_image_bytes.is_empty() {
         return Ok(false);
@@ -100,6 +106,7 @@ pub async fn ensure_embedded_thumbnail_from_bytes(
         width,
         height,
         meta,
+        pid_tracker,
     )
     .await
 }
@@ -114,6 +121,7 @@ async fn embed_normalized_jpeg_into_media(
     width: u32,
     height: u32,
     meta: CoverMetadata<'_>,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     if ext == "wav" {
         let path_buf = media_path.to_path_buf();
@@ -143,21 +151,59 @@ async fn embed_normalized_jpeg_into_media(
 
     let embed_res = match ext {
         "mp4" | "m4v" | "mov" => {
-            embed_via_ffmpeg_video_attached_pic(ffmpeg, media_path, &cover_path, ext, &meta).await
+            embed_via_ffmpeg_video_attached_pic(
+                ffmpeg,
+                media_path,
+                &cover_path,
+                ext,
+                &meta,
+                pid_tracker,
+            )
+            .await
         }
         "mkv" => {
-            embed_via_ffmpeg_matroska_attachment(ffmpeg, media_path, &cover_path, "mkv", false)
-                .await
+            embed_via_ffmpeg_matroska_attachment(
+                ffmpeg,
+                media_path,
+                &cover_path,
+                "mkv",
+                false,
+                pid_tracker,
+            )
+            .await
         }
         "webm" => {
-            embed_via_ffmpeg_matroska_attachment(ffmpeg, media_path, &cover_path, "webm", true)
-                .await
+            embed_via_ffmpeg_matroska_attachment(
+                ffmpeg,
+                media_path,
+                &cover_path,
+                "webm",
+                true,
+                pid_tracker,
+            )
+            .await
         }
         "mp3" => {
-            embed_via_ffmpeg_audio_attached_pic(ffmpeg, media_path, &cover_path, "mp3", true).await
+            embed_via_ffmpeg_audio_attached_pic(
+                ffmpeg,
+                media_path,
+                &cover_path,
+                "mp3",
+                true,
+                pid_tracker,
+            )
+            .await
         }
         "m4a" | "flac" => {
-            embed_via_ffmpeg_audio_attached_pic(ffmpeg, media_path, &cover_path, ext, false).await
+            embed_via_ffmpeg_audio_attached_pic(
+                ffmpeg,
+                media_path,
+                &cover_path,
+                ext,
+                false,
+                pid_tracker,
+            )
+            .await
         }
         "opus" | "ogg" => {
             embed_via_ffmpeg_opus_picture(
@@ -168,6 +214,7 @@ async fn embed_normalized_jpeg_into_media(
                 width,
                 height,
                 ext,
+                pid_tracker,
             )
             .await
         }
@@ -353,16 +400,50 @@ fn replace_media_atomically(tmp_out: &Path, media_path: &Path) -> Result<(), Str
         .map_err(|e| format!("Impossible de remplacer le média avec miniature : {e}"))
 }
 
+async fn run_ffmpeg_embed_cmd(
+    mut cmd: tokio::process::Command,
+    tmp_out: &Path,
+    timeout_msg: &str,
+    pid_tracker: Option<PidTracker<'_>>,
+) -> Result<std::process::Output, String> {
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    if let Some((pids, id)) = pid_tracker {
+        if let Some(pid) = child.id() {
+            pids.lock().await.insert(id.to_string(), pid);
+        }
+    }
+
+    let res = tokio::time::timeout(FFMPEG_EMBED_TIMEOUT, child.wait_with_output()).await;
+
+    if let Some((pids, id)) = pid_tracker {
+        pids.lock().await.remove(id);
+    }
+
+    match res {
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(e)) => {
+            let _ = fs::remove_file(tmp_out);
+            Err(e.to_string())
+        }
+        Err(_) => {
+            let _ = fs::remove_file(tmp_out);
+            Err(timeout_msg.to_string())
+        }
+    }
+}
+
 async fn embed_via_ffmpeg_video_attached_pic(
     ffmpeg: &Path,
     media_path: &Path,
     cover_path: &Path,
     ext: &str,
     meta: &CoverMetadata<'_>,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     let tmp_out = temp_remux_path(media_path, ext);
+    let file_bytes = fs::metadata(media_path).map(|m| m.len()).unwrap_or(0);
     let mut cmd = hidden_tokio_command(ffmpeg);
-    cmd.args(["-v", "error", "-y", "-i"])
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(media_path)
         .arg("-i")
         .arg(cover_path)
@@ -381,9 +462,11 @@ async fn embed_via_ffmpeg_video_attached_pic(
             "mjpeg",
             "-disposition:v:1",
             "attached_pic",
-            "-movflags",
-            "+faststart",
         ]);
+    // Avoid a second multi-GB full-file rewrite pass on large movies (>250 MiB)
+    if file_bytes <= FASTSTART_MAX_FILE_BYTES {
+        cmd.args(["-movflags", "+faststart"]);
+    }
     if let Some(title) = meta.title.filter(|t| !t.trim().is_empty()) {
         cmd.args(["-metadata", &format!("title={title}")]);
     }
@@ -392,13 +475,13 @@ async fn embed_via_ffmpeg_video_attached_pic(
     }
     cmd.arg(&tmp_out).stdout(Stdio::null()).stderr(Stdio::piped());
 
-    let out = tokio::time::timeout(FFMPEG_EMBED_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| {
-            let _ = fs::remove_file(&tmp_out);
-            "Timeout FFmpeg lors de l'intégration de la miniature.".to_string()
-        })?
-        .map_err(|e| e.to_string())?;
+    let out = run_ffmpeg_embed_cmd(
+        cmd,
+        &tmp_out,
+        "Timeout FFmpeg lors de l'intégration de la miniature.",
+        pid_tracker,
+    )
+    .await?;
     if out.status.success() {
         replace_media_atomically(&tmp_out, media_path)?;
         Ok(true)
@@ -414,10 +497,11 @@ async fn embed_via_ffmpeg_matroska_attachment(
     cover_path: &Path,
     ext: &str,
     force_matroska_muxer: bool,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     let tmp_out = temp_remux_path(media_path, ext);
     let mut cmd = hidden_tokio_command(ffmpeg);
-    cmd.args(["-v", "error", "-y", "-i"])
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(media_path)
         .args(["-map", "0", "-c", "copy", "-attach"])
         .arg(cover_path)
@@ -432,13 +516,13 @@ async fn embed_via_ffmpeg_matroska_attachment(
     }
     cmd.arg(&tmp_out).stdout(Stdio::null()).stderr(Stdio::piped());
 
-    let out = tokio::time::timeout(FFMPEG_EMBED_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| {
-            let _ = fs::remove_file(&tmp_out);
-            "Timeout FFmpeg lors de l'intégration de la miniature.".to_string()
-        })?
-        .map_err(|e| e.to_string())?;
+    let out = run_ffmpeg_embed_cmd(
+        cmd,
+        &tmp_out,
+        "Timeout FFmpeg lors de l'intégration de la miniature.",
+        pid_tracker,
+    )
+    .await?;
     if out.status.success() {
         replace_media_atomically(&tmp_out, media_path)?;
         Ok(true)
@@ -454,10 +538,11 @@ async fn embed_via_ffmpeg_audio_attached_pic(
     cover_path: &Path,
     ext: &str,
     is_mp3: bool,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     let tmp_out = temp_remux_path(media_path, ext);
     let mut cmd = hidden_tokio_command(ffmpeg);
-    cmd.args(["-v", "error", "-y", "-i"])
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(media_path)
         .arg("-i")
         .arg(cover_path)
@@ -485,13 +570,13 @@ async fn embed_via_ffmpeg_audio_attached_pic(
     }
     cmd.arg(&tmp_out).stdout(Stdio::null()).stderr(Stdio::piped());
 
-    let out = tokio::time::timeout(FFMPEG_EMBED_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| {
-            let _ = fs::remove_file(&tmp_out);
-            "Timeout FFmpeg lors de l'intégration de la miniature.".to_string()
-        })?
-        .map_err(|e| e.to_string())?;
+    let out = run_ffmpeg_embed_cmd(
+        cmd,
+        &tmp_out,
+        "Timeout FFmpeg lors de l'intégration de la miniature.",
+        pid_tracker,
+    )
+    .await?;
     if out.status.success() {
         replace_media_atomically(&tmp_out, media_path)?;
         Ok(true)
@@ -501,6 +586,7 @@ async fn embed_via_ffmpeg_audio_attached_pic(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn embed_via_ffmpeg_opus_picture(
     ffmpeg: &Path,
     media_path: &Path,
@@ -509,6 +595,7 @@ async fn embed_via_ffmpeg_opus_picture(
     width: u32,
     height: u32,
     ext: &str,
+    pid_tracker: Option<PidTracker<'_>>,
 ) -> Result<bool, String> {
     let b64 = build_flac_picture_block_base64(jpeg_bytes, width, height);
     let meta_path = staging_dir.join(".downplus_opus_meta.txt");
@@ -519,7 +606,7 @@ async fn embed_via_ffmpeg_opus_picture(
 
     let tmp_out = temp_remux_path(media_path, ext);
     let mut cmd = hidden_tokio_command(ffmpeg);
-    cmd.args(["-v", "error", "-y", "-i"])
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(media_path)
         .args(["-f", "ffmetadata", "-i"])
         .arg(&meta_path)
@@ -528,15 +615,15 @@ async fn embed_via_ffmpeg_opus_picture(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-    let out = tokio::time::timeout(FFMPEG_EMBED_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| {
-            let _ = fs::remove_file(&meta_path);
-            let _ = fs::remove_file(&tmp_out);
-            "Timeout FFmpeg lors de l'intégration de la miniature Opus.".to_string()
-        })?
-        .map_err(|e| e.to_string())?;
+    let out_res = run_ffmpeg_embed_cmd(
+        cmd,
+        &tmp_out,
+        "Timeout FFmpeg lors de l'intégration de la miniature Opus.",
+        pid_tracker,
+    )
+    .await;
     let _ = tokio::fs::remove_file(&meta_path).await;
+    let out = out_res?;
 
     if out.status.success() {
         replace_media_atomically(&tmp_out, media_path)?;

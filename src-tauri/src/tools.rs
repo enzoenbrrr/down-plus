@@ -57,6 +57,9 @@ pub fn invalidate_binary_cache() {
 
 pub fn hidden_tokio_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
+    // Never inherit stdin (prevents interactive FFmpeg/yt-dlp hangs) and always terminate
+    // child processes immediately when a future/timeout is dropped.
+    cmd.stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
