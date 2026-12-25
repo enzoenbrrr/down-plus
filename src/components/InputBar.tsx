@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -615,8 +616,8 @@ export const InputBar = memo(function InputBar({
     () => demoInit.current?.error ?? null
   );
   const [displayLocalFiles, setDisplayLocalFiles] = useState<LocalMediaInfo[]>(localFiles);
-  const [previewImgErr, setPreviewImgErr] = useState(false);
-  const [previewImgLoaded, setPreviewImgLoaded] = useState(false);
+  const [loadedThumbUrl, setLoadedThumbUrl] = useState<string | null>(null);
+  const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
   const [inputFocused, setInputFocused] = useState(false);
 
   const [activeQuality, setActiveQuality] = useState<string>(quality);
@@ -630,6 +631,7 @@ export const InputBar = memo(function InputBar({
   const [userPickedConvFormat, setUserPickedConvFormat] = useState<boolean>(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
   const probeSeqRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
   const lastProbedUrlRef = useRef<string | null>(demoInit.current?.url ?? null);
@@ -637,6 +639,7 @@ export const InputBar = memo(function InputBar({
     demoInit.current?.probed ? demoInit.current.url : null
   );
   const inFlightRef = useRef<{ url: string; promise: Promise<ProbedMedia> } | null>(null);
+  const probeCacheRef = useRef<Map<string, { data: ProbedMedia; cachedAt: number }>>(new Map());
 
   // Subscribe to progressive partial metadata events while a URL probe is in flight
   useEffect(() => {
@@ -701,7 +704,7 @@ export const InputBar = memo(function InputBar({
   useEffect(() => {
     if (localFiles.length > 0) {
       setDisplayLocalFiles(localFiles);
-      setPreviewImgErr(false);
+      setFailedThumbUrl(null);
       if (debounceTimerRef.current) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -874,8 +877,6 @@ export const InputBar = memo(function InputBar({
     setProbeError(null);
     setProbing(false);
     setProbingUrl(null);
-    setPreviewImgErr(false);
-    setPreviewImgLoaded(false);
     setActiveQuality(quality);
     setActiveFps(fps);
     if (isLocalMode) {
@@ -884,49 +885,75 @@ export const InputBar = memo(function InputBar({
     inputRef.current?.focus();
   }
 
+  const applyProbedResult = useCallback(
+    (cleaned: string, result: ProbedMedia) => {
+      probedInputUrlRef.current = cleaned;
+      setProbed(result);
+      setPartialProbe(null);
+      setProbeError(null);
+      const expandedQ = buildExpandedQualities(result.availableQualities, result.maxQuality);
+      if (expandedQ && expandedQ.length > 0) {
+        const nextQ = pickClosestOption(quality, expandedQ, getQualityRank);
+        setActiveQuality(nextQ);
+
+        const lookupQ = nextQ === "Max" ? result.maxQuality : nextQ;
+        const expandedF = buildExpandedFps(
+          lookupQ ? result.fpsByQuality[lookupQ] : null,
+          result.availableFps,
+          (lookupQ && result.fpsByQuality[lookupQ]?.[0]) || result.maxFps
+        );
+        if (expandedF && expandedF.length > 0) {
+          const nextF = pickClosestOption(fps, expandedF, getFpsRank);
+          setActiveFps(nextF);
+        }
+      }
+      setProbing(false);
+      setProbingUrl(null);
+      inFlightRef.current = null;
+    },
+    [quality, fps]
+  );
+
   const runAutoProbe = useCallback(
-    (targetUrl: string): Promise<ProbedMedia> => {
+    (targetUrl: string, forceRefresh = false): Promise<ProbedMedia> => {
       const cleaned = cleanUrl(targetUrl);
       const seq = ++probeSeqRef.current;
       lastProbedUrlRef.current = cleaned;
+      setProbeError(null);
+
+      // Reuse a recent successful probe (3 min TTL) so deleting and re-pasting the same
+      // link shows metadata & cached thumbnail instantly without a redundant yt-dlp round-trip.
+      const PROBE_CACHE_TTL_MS = 180_000;
+      if (!forceRefresh) {
+        const cached = probeCacheRef.current.get(cleaned);
+        if (cached && Date.now() - cached.cachedAt < PROBE_CACHE_TTL_MS) {
+          applyProbedResult(cleaned, cached.data);
+          return Promise.resolve(cached.data);
+        }
+      } else {
+        probeCacheRef.current.delete(cleaned);
+        setFailedThumbUrl(null);
+      }
+
       setProbing(true);
       setProbingUrl(cleaned);
       setPartialProbe(null);
       setProbed(null);
       probedInputUrlRef.current = null;
-      setProbeError(null);
-      setPreviewImgErr(false);
-      setPreviewImgLoaded(false);
 
       const promise = probeMedia(cleaned)
         .then((result) => {
-          if (probeSeqRef.current === seq) {
-            probedInputUrlRef.current = cleaned;
-            setProbed(result);
-            setPartialProbe(null);
-            setProbeError(null);
-            const expandedQ = buildExpandedQualities(
-              result.availableQualities,
-              result.maxQuality
-            );
-            if (expandedQ && expandedQ.length > 0) {
-              const nextQ = pickClosestOption(quality, expandedQ, getQualityRank);
-              setActiveQuality(nextQ);
+          // Store in bounded in-memory LRU cache (max 20 entries)
+          const cache = probeCacheRef.current;
+          cache.delete(cleaned);
+          cache.set(cleaned, { data: result, cachedAt: Date.now() });
+          if (cache.size > 20) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey !== undefined) cache.delete(oldestKey);
+          }
 
-              const lookupQ = nextQ === "Max" ? result.maxQuality : nextQ;
-              const expandedF = buildExpandedFps(
-                lookupQ ? result.fpsByQuality[lookupQ] : null,
-                result.availableFps,
-                (lookupQ && result.fpsByQuality[lookupQ]?.[0]) || result.maxFps
-              );
-              if (expandedF && expandedF.length > 0) {
-                const nextF = pickClosestOption(fps, expandedF, getFpsRank);
-                setActiveFps(nextF);
-              }
-            }
-            setProbing(false);
-            setProbingUrl(null);
-            inFlightRef.current = null;
+          if (probeSeqRef.current === seq) {
+            applyProbedResult(cleaned, result);
           }
           return result;
         })
@@ -948,7 +975,7 @@ export const InputBar = memo(function InputBar({
       inFlightRef.current = { url: cleaned, promise };
       return promise;
     },
-    [quality, fps, t]
+    [applyProbedResult, t]
   );
 
   useEffect(() => {
@@ -1208,9 +1235,22 @@ export const InputBar = memo(function InputBar({
   const activePreviewKind = lastPreviewKindRef.current;
 
   const activeThumbUrl = activeUrlPreview?.thumbnail ?? null;
-  useEffect(() => {
-    setPreviewImgErr(false);
-    setPreviewImgLoaded(false);
+  const previewImgErr = Boolean(activeThumbUrl && failedThumbUrl === activeThumbUrl);
+  const previewImgLoaded = Boolean(activeThumbUrl && loadedThumbUrl === activeThumbUrl);
+
+  // Check browser memory cache synchronously before paint: when a user deletes and
+  // re-pastes a link, Chromium/WebView2 already has `img.complete === true` and may
+  // not re-fire `onLoad`, which previously left the thumbnail stuck in skeleton state.
+  useLayoutEffect(() => {
+    const img = previewImgRef.current;
+    if (!activeThumbUrl || !img) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoadedThumbUrl(activeThumbUrl);
+      } else {
+        setFailedThumbUrl(activeThumbUrl);
+      }
+    }
   }, [activeThumbUrl]);
 
   const previewDuration = activeUrlPreview
@@ -1740,12 +1780,12 @@ export const InputBar = memo(function InputBar({
             <div className="kino-preview-card has-footer" aria-live="polite">
               <div className="kino-preview-main">
                 <div className={`kino-preview-thumb ${singleLocalThumbVariant}`}>
-                  {singleLocalFile.thumbnail && !previewImgErr ? (
+                  {singleLocalFile.thumbnail && failedThumbUrl !== singleLocalFile.thumbnail ? (
                     <img
                       src={singleLocalFile.thumbnail}
                       alt=""
                       className="kino-preview-thumb-img"
-                      onError={() => setPreviewImgErr(true)}
+                      onError={() => setFailedThumbUrl(singleLocalFile.thumbnail)}
                     />
                   ) : (
                     <div className="kino-preview-thumb-fallback" aria-hidden="true">
@@ -1863,7 +1903,7 @@ export const InputBar = memo(function InputBar({
                     type="button"
                     className="kino-preview-retry"
                     tabIndex={showPreview ? 0 : -1}
-                    onClick={() => runAutoProbe(trimmed).catch(() => {})}
+                    onClick={() => runAutoProbe(trimmed, true).catch(() => {})}
                     title={t.input.retryLinkTitle}
                   >
                     {t.input.retry}
@@ -1927,11 +1967,15 @@ export const InputBar = memo(function InputBar({
                         <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
                       )}
                       <img
+                        key={activeUrlPreview.thumbnail}
+                        ref={previewImgRef}
                         src={activeUrlPreview.thumbnail}
                         alt=""
+                        decoding="async"
+                        referrerPolicy="no-referrer"
                         className={`kino-preview-thumb-img ${previewImgLoaded ? "is-loaded" : "is-loading"}`}
-                        onLoad={() => setPreviewImgLoaded(true)}
-                        onError={() => setPreviewImgErr(true)}
+                        onLoad={() => setLoadedThumbUrl(activeUrlPreview.thumbnail)}
+                        onError={() => setFailedThumbUrl(activeUrlPreview.thumbnail)}
                       />
                     </>
                   ) : activeUrlPreview.probing ? (
