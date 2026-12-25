@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DOWN+",
-  "version": "26.12.23-beta.3",
+  "version": "26.12.25-beta.4",
   "identifier": "com.downplus.downloader",
   "build": {
     "beforeDevCommand": "npm run dev",

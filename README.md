@@ -16,7 +16,7 @@
   </a>
   &nbsp;
   <a href="https://github.com/enzoenbrrr/down-plus/releases">
-    <img src="https://img.shields.io/badge/Beta-v26.12.23--beta.3-141414?style=for-the-badge&labelColor=1e1e1e" alt="Beta Release" />
+    <img src="https://img.shields.io/badge/Beta-v26.12.25--beta.4-141414?style=for-the-badge&labelColor=1e1e1e" alt="Beta Release" />
   </a>
 </p>
 
@@ -132,7 +132,7 @@
 
 ## Installation
 
-1. Download [**`DOWN-plus_26.12.23-beta.3_x64-setup.exe`**](https://github.com/enzoenbrrr/down-plus/releases/latest) *(Windows 10/11 — ~3.5 MB, no admin required)*.
+1. Download [**`DOWN-plus_26.12.25-beta.4_x64-setup.exe`**](https://github.com/enzoenbrrr/down-plus/releases/latest) *(Windows 10/11 — ~3.5 MB, no admin required)*.
 2. Run the installer *(if SmartScreen appears: **More info → Run anyway**)*.
 3. On first launch, DOWN+ installs `yt-dlp`, `FFmpeg`, and `Deno` **in one click** if missing.
 
