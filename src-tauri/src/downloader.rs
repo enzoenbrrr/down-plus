@@ -1155,10 +1155,15 @@ impl DownloadManager {
             cmd.args(["-map", "0:V:0", "-map", "0:a:0?"]);
 
             if let Some(th) = scale_to_h {
+                let tw = ((th * 16) / 9) & !1;
                 let vf = if is_portrait {
-                    format!("scale={th}:-2:flags=lanczos")
+                    format!(
+                        "scale='min(iw,{th})':'min(ih,{tw})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos"
+                    )
                 } else {
-                    format!("scale=-2:{th}:flags=lanczos")
+                    format!(
+                        "scale='min(iw,{tw})':'min(ih,{th})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos"
+                    )
                 };
                 cmd.args(["-vf", &vf]);
             }
@@ -3110,7 +3115,7 @@ pub async fn probe_hls_via_ffprobe_with_referer(
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|&b| b.is_finite() && b > 0.0);
 
-    let mut best_short_side: u64 = 0;
+    let mut best_eff_height: u64 = 0;
     let mut best_fps: f64 = 0.0;
     let mut stream_bitrate_sum: f64 = 0.0;
     if let Some(streams) = json.get("streams").and_then(|v| v.as_array()) {
@@ -3128,9 +3133,9 @@ pub async fn probe_hls_via_ffprobe_with_referer(
             }
             let w = s.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
             let h = s.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
-            let short_side = if w > 0 && h > 0 { w.min(h) } else { h.max(w) };
-            if short_side > best_short_side {
-                best_short_side = short_side;
+            let eff_h = effective_quality_height(w, h);
+            if eff_h > best_eff_height {
+                best_eff_height = eff_h;
             }
             if let Some(rate) = s.get("r_frame_rate").and_then(|v| v.as_str()) {
                 let parts: Vec<&str> = rate.split('/').collect();
@@ -3154,7 +3159,7 @@ pub async fn probe_hls_via_ffprobe_with_referer(
 
     Some(HlsProbeResult {
         duration,
-        quality: (best_short_side > 0).then(|| height_to_quality_label(best_short_side).to_string()),
+        quality: (best_eff_height > 0).then(|| height_to_quality_label(best_eff_height).to_string()),
         fps: (best_fps > 0.0).then(|| normalize_fps_label(best_fps)),
         estimated_bytes,
     })
@@ -3330,20 +3335,33 @@ async fn probe_media_metadata_with_err(
     })
 }
 
-fn height_to_quality_label(short_side: u64) -> &'static str {
-    if short_side >= 3800 {
+/// Computes the standard 16:9-equivalent quality height for any aspect ratio so cropped
+/// widescreen/cinemascope films (e.g. 1916×956 or 1920×800 for 1080p, 3840×1600 for 4K)
+/// are classified accurately instead of being mislabeled as a lower tier and re-encoded.
+fn effective_quality_height(w: u64, h: u64) -> u64 {
+    if w > 0 && h > 0 {
+        let short = w.min(h);
+        let long = w.max(h);
+        short.max((long * 9 + 8) / 16)
+    } else {
+        h.max(w)
+    }
+}
+
+fn height_to_quality_label(eff_height: u64) -> &'static str {
+    if eff_height >= 3800 {
         "8K"
-    } else if short_side >= 2000 {
+    } else if eff_height >= 2000 {
         "4K"
-    } else if short_side >= 1350 {
+    } else if eff_height >= 1350 {
         "2K"
-    } else if short_side >= 1000 {
+    } else if eff_height >= 1000 {
         "HD"
-    } else if short_side >= 680 {
+    } else if eff_height >= 680 {
         "720p"
-    } else if short_side >= 440 {
+    } else if eff_height >= 440 {
         "480p"
-    } else if short_side >= 320 {
+    } else if eff_height >= 320 {
         "360p"
     } else {
         "240p"
@@ -3406,11 +3424,11 @@ fn extract_available_video_options(
             }
             let w = f.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
             let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
-            let short_side = if w > 0 && h > 0 { w.min(h) } else { h };
-            if short_side < 140 {
+            let eff_h = effective_quality_height(w, h);
+            if eff_h < 140 {
                 continue;
             }
-            let q_label = height_to_quality_label(short_side).to_string();
+            let q_label = height_to_quality_label(eff_h).to_string();
             qualities_set.insert(q_label.clone());
 
             if let Some(fps) = f.get("fps").and_then(|v| v.as_f64()) {
@@ -3427,9 +3445,9 @@ fn extract_available_video_options(
     if qualities_set.is_empty() {
         let w = json.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
         let h = json.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
-        let short_side = if w > 0 && h > 0 { w.min(h) } else { h };
-        if short_side >= 140 {
-            let q_label = height_to_quality_label(short_side).to_string();
+        let eff_h = effective_quality_height(w, h);
+        if eff_h >= 140 {
+            let q_label = height_to_quality_label(eff_h).to_string();
             qualities_set.insert(q_label.clone());
             if let Some(fps) = json.get("fps").and_then(|v| v.as_f64()) {
                 if fps >= 10.0 && fps <= 240.0 {
@@ -3555,8 +3573,8 @@ fn extract_estimated_sizes(
             }
             let w = f.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
             let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
-            let short_side = if w > 0 && h > 0 { w.min(h) } else { h };
-            if short_side < 140 {
+            let eff_h = effective_quality_height(w, h);
+            if eff_h < 140 {
                 continue;
             }
             let Some(v_bytes) = estimate_format_bytes(f, duration_secs) else {
@@ -3568,7 +3586,7 @@ fn extract_estimated_sizes(
                 v_bytes
             };
 
-            let q_label = height_to_quality_label(short_side).to_string();
+            let q_label = height_to_quality_label(eff_h).to_string();
             let pref: u8 = if ext.eq_ignore_ascii_case("mp4") { 2 } else { 1 };
 
             let fps_val = f
@@ -3775,13 +3793,15 @@ fn compute_needed_video_conform(
     target_h: Option<u32>,
     target_fps: Option<u32>,
 ) -> (Option<u32>, Option<u32>) {
-    let actual_short = match (actual_w, actual_h) {
-        (Some(w), Some(h)) if w > 0 && h > 0 => Some(w.min(h)),
-        (None, Some(h)) if h > 0 => Some(h),
+    let actual_eff = match (actual_w, actual_h) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => Some(effective_quality_height(w as u64, h as u64)),
+        (None, Some(h)) if h > 0 => Some(h as u64),
         _ => None,
     };
-    let scale_to_h = match (actual_short, target_h) {
-        (Some(cur), Some(th)) if cur > th.saturating_add(16) => Some(th),
+    let actual_tier = actual_eff.map(|eff| quality_rank(height_to_quality_label(eff)));
+    let scale_to_h = match (actual_tier, target_h) {
+        // Never trigger a slow FFmpeg re-encode when the video is already at or below the requested quality tier
+        (Some(cur_tier), Some(th)) if cur_tier > th => Some(th),
         _ => None,
     };
     let cap_to_fps = match (actual_fps, target_fps) {
@@ -4235,6 +4255,16 @@ mod tests {
         assert_eq!(
             compute_needed_video_conform(Some(1080), Some(1920), Some(60.0), Some(480), None),
             (Some(480), None)
+        );
+        // Cinemascope 1080p film (1916x956 @ 24fps, 2:1 cropped): classified as HD (1080p),
+        // so requesting HD / 24 IPS triggers ZERO re-encode (instant remux)!
+        assert_eq!(height_to_quality_label(effective_quality_height(1916, 956)), "HD");
+        assert_eq!(height_to_quality_label(effective_quality_height(1920, 800)), "HD");
+        assert_eq!(height_to_quality_label(effective_quality_height(3840, 1600)), "4K");
+        assert_eq!(height_to_quality_label(effective_quality_height(1280, 534)), "720p");
+        assert_eq!(
+            compute_needed_video_conform(Some(1916), Some(956), Some(24.0), Some(1080), Some(24)),
+            (None, None)
         );
     }
 
