@@ -836,8 +836,8 @@
     flex-shrink: 0;
     border-radius: var(--radius-lg);
     transform-origin: center bottom;
-    translate: 0 24px;
-    scale: 0.16 0.24;
+    translate: 0 34px;
+    scale: 0.16 0.13;
     transform: translate3d(0, 0, 0) scale(1);
     transition:
       scale 0.54s cubic-bezier(0.65, 0, 0.35, 1) 0s,
@@ -850,7 +850,7 @@
     translate: 0 0;
     scale: 1 1;
     transition:
-      translate 0.58s cubic-bezier(0.65, 0, 0.35, 1) 0.06s,
+      translate 0.58s cubic-bezier(0.65, 0, 0.35, 1) 0.04s,
       scale 0.54s cubic-bezier(0.65, 0, 0.35, 1) 0.28s,
       transform 0.16s cubic-bezier(0.25, 0.8, 0.25, 1) 0s;
   }
