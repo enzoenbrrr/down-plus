@@ -1,14 +1,35 @@
 use crate::colors::extract_card_colors_from_url;
 use crate::downloader::{probe_hls_manifest_size, probe_hls_via_ffprobe_with_referer};
-use crate::models::{MediaMeta, ProbePartialEvent, ProbedMedia};
+use crate::models::{MediaMeta, ProbePartialEvent, ProbedEpisode, ProbedMedia};
 use crate::tools::shared_browser_client;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+/// Matches direct Sharecloudy iframe URLs (`https://sharecloudy.com/iframe/<lecteur>`).
+pub fn is_sharecloudy_iframe_url(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    let prefix_https = "https://sharecloudy.com/iframe/";
+    let prefix_http = "http://sharecloudy.com/iframe/";
+    let rest = if trimmed
+        .get(..prefix_https.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix_https))
+    {
+        &trimmed[prefix_https.len()..]
+    } else if trimmed
+        .get(..prefix_http.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix_http))
+    {
+        &trimmed[prefix_http.len()..]
+    } else {
+        return false;
+    };
+    !rest.trim_matches('/').is_empty()
+}
+
 /// Matches mirror URLs following the pattern:
-/// `https://<5-6 char domain>.<tld>/<token>/b/<slug>/<numeric_id>`
+/// `https://<4-8 char domain>.<tld>/<token>/<b|s>/<slug>/<numeric_id>[/<season>]`
 /// Example: `https://edmovo.com/0ec8355/b/edmovo/16941897`
 pub fn is_sharecloudy_mirror_url(raw_url: &str) -> bool {
     let trimmed = raw_url.trim();
@@ -47,7 +68,7 @@ pub fn is_sharecloudy_mirror_url(raw_url: &str) -> bool {
     }
 
     let segments: Vec<&str> = path_part.split('/').filter(|s| !s.is_empty()).collect();
-    if segments.len() != 4 {
+    if segments.len() != 4 && segments.len() != 5 {
         return false;
     }
 
@@ -55,8 +76,11 @@ pub fn is_sharecloudy_mirror_url(raw_url: &str) -> bool {
     let marker = segments[1];
     let slug = segments[2];
     let numeric_id = segments[3];
+    let extra_season_ok = segments
+        .get(4)
+        .is_none_or(|s| !s.is_empty() && s.len() <= 6 && s.chars().all(|c| c.is_ascii_digit()));
 
-    marker == "b"
+    (marker == "b" || marker == "s")
         && (4..=16).contains(&token.len())
         && token.chars().all(|c| c.is_ascii_alphanumeric())
         && (4..=10).contains(&slug.len())
@@ -64,6 +88,39 @@ pub fn is_sharecloudy_mirror_url(raw_url: &str) -> bool {
         && !numeric_id.is_empty()
         && numeric_id.len() <= 16
         && numeric_id.chars().all(|c| c.is_ascii_digit())
+        && extra_season_ok
+}
+
+/// Fetches a Sharecloudy iframe URL (`https://sharecloudy.com/iframe/<lecteur>`)
+/// and extracts its `.m3u8` stream URL plus optional source quality label.
+pub async fn resolve_sharecloudy_iframe_stream(
+    iframe_url: &str,
+    referer: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    let client = shared_browser_client();
+    let mut req = client.get(iframe_url).timeout(Duration::from_secs(18));
+    if let Some(ref_hdr) = referer.filter(|s| !s.trim().is_empty()) {
+        req = req.header("Referer", ref_hdr);
+    }
+    let iframe_resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Impossible de charger le lecteur Sharecloudy : {e}"))?;
+    if !iframe_resp.status().is_success() {
+        return Err(format!(
+            "Le lecteur Sharecloudy a renvoyé une erreur HTTP {}.",
+            iframe_resp.status().as_u16()
+        ));
+    }
+    let iframe_html = iframe_resp
+        .text()
+        .await
+        .map_err(|e| format!("Impossible de lire le lecteur Sharecloudy : {e}"))?;
+
+    let found_m3u8 = find_m3u8_url(&iframe_html)
+        .ok_or_else(|| "Aucun flux .m3u8 trouvé dans la page Sharecloudy.".to_string())?;
+    let label = find_source_quality_label(&iframe_html);
+    Ok((found_m3u8, label))
 }
 
 pub async fn extract_sharecloudy_media(
@@ -71,6 +128,66 @@ pub async fn extract_sharecloudy_media(
     page_url: &str,
     ffmpeg_path: Option<&Path>,
 ) -> Result<ProbedMedia, String> {
+    let referer = "https://sharecloudy.com/".to_string();
+
+    // Direct Sharecloudy iframe URL (e.g. pasted directly or single episode link)
+    if is_sharecloudy_iframe_url(page_url) {
+        let (m3u8_url, iframe_label) = resolve_sharecloudy_iframe_stream(page_url, Some(&referer)).await?;
+        let (hls_probe, (m3u8_dur, m3u8_bytes)) = tokio::join!(
+            probe_hls_via_ffprobe_with_referer(ffmpeg_path, &m3u8_url, Some(&referer)),
+            probe_hls_manifest_size(&m3u8_url, Some(&referer), None)
+        );
+        let detected_quality = hls_probe
+            .as_ref()
+            .and_then(|p| p.quality.clone())
+            .or(iframe_label);
+        let detected_fps = hls_probe.as_ref().and_then(|p| p.fps.clone());
+        let final_duration = hls_probe.as_ref().and_then(|p| p.duration).or(m3u8_dur);
+
+        let mut fps_by_quality = HashMap::new();
+        if let (Some(ref q), Some(ref f)) = (&detected_quality, &detected_fps) {
+            fps_by_quality.insert(q.clone(), vec![f.clone()]);
+        }
+        let mut video_sizes = HashMap::new();
+        if let Some(est_bytes) = m3u8_bytes.or_else(|| hls_probe.as_ref().and_then(|p| p.estimated_bytes)) {
+            video_sizes.insert("Max".to_string(), est_bytes);
+            if let Some(ref q) = detected_quality {
+                video_sizes.insert(q.clone(), est_bytes);
+                if let Some(ref f) = detected_fps {
+                    video_sizes.insert(format!("{q}|{f}"), est_bytes);
+                }
+            }
+        }
+        let audio_sizes = crate::downloader::build_audio_size_estimates(final_duration, None);
+
+        return Ok(ProbedMedia {
+            url: m3u8_url,
+            title: "Vidéo Sharecloudy".to_string(),
+            thumbnail: None,
+            meta: MediaMeta {
+                uploader: None,
+                view_count: None,
+                like_count: None,
+                duration_secs: final_duration,
+                release_year: None,
+                genre: None,
+                extractor: Some("Sharecloudy".to_string()),
+                aspect_ratio: Some(16.0 / 9.0),
+            },
+            card_colors: None,
+            available_qualities: detected_quality.clone().into_iter().collect(),
+            available_fps: detected_fps.clone().into_iter().collect(),
+            fps_by_quality,
+            max_quality: detected_quality,
+            max_fps: detected_fps,
+            video_sizes,
+            audio_sizes,
+            referer: Some(referer),
+            custom_filename: None,
+            episodes: Vec::new(),
+        });
+    }
+
     let client = shared_browser_client();
 
     let host_resp = client
@@ -92,16 +209,10 @@ pub async fn extract_sharecloudy_media(
         .await
         .map_err(|e| format!("Impossible de lire le contenu de la page : {e}"))?;
 
-    // 1. Check for <iframe ... src="https://sharecloudy.com/iframe/...">
-    let iframe_url = find_sharecloudy_iframe_src(&host_html).ok_or_else(|| {
-        "Aucun lecteur Sharecloudy (iframe) détecté sur cette page.".to_string()
-    })?;
-
-    // 2. Parse host page metadata immediately and emit a progressive partial preview
-    //    before fetching the iframe player or running ffprobe on the HLS stream.
+    // 1. Parse host page metadata immediately and emit a progressive partial preview
+    //    before fetching any iframe player or running ffprobe on HLS streams.
     let origin = extract_origin(page_url);
     let parsed_meta = parse_host_metadata(&host_html, origin.as_deref());
-    let referer = "https://sharecloudy.com/".to_string();
 
     if let Some(app_handle) = app {
         if parsed_meta.title.is_some()
@@ -118,41 +229,121 @@ pub async fn extract_sharecloudy_media(
                     duration_secs: parsed_meta.duration_secs,
                     release_year: parsed_meta.release_year.clone(),
                     extractor: Some("Sharecloudy".to_string()),
-                    aspect_ratio: Some(0.66),
+                    aspect_ratio: parsed_meta.aspect_ratio.or(Some(0.66)),
                     referer: Some(referer.clone()),
                 },
             );
         }
     }
 
-    // 3. Look for .m3u8 in the host page first, otherwise fetch the Sharecloudy iframe page
+    // 2. Check for series episodes via elements having class `ep__b` (with data-episode & data-lecteur).
+    //    If non-empty -> series mode; if empty -> standard single-movie flow unchanged.
+    let mut episodes = find_sharecloudy_episodes(&host_html);
+    if !episodes.is_empty() {
+        let title = parsed_meta
+            .title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Série Sharecloudy".to_string());
+
+        let first_iframe = episodes[0].iframe_url.clone();
+        let iframe_referer = origin.as_deref().map(|o| format!("{o}/"));
+
+        // In parallel: extract 2-color card palette from poster and probe the first episode's
+        // Sharecloudy iframe so quality/FPS options reflect the series' real stream specs.
+        let (card_colors, first_probe) = tokio::join!(
+            async {
+                match parsed_meta.poster_url.as_deref() {
+                    Some(poster) => extract_card_colors_from_url(poster).await,
+                    None => None,
+                }
+            },
+            async {
+                let (m3u8_url, iframe_label) =
+                    resolve_sharecloudy_iframe_stream(&first_iframe, iframe_referer.as_deref())
+                        .await
+                        .ok()?;
+                let (hls_probe, (m3u8_dur, m3u8_bytes)) = tokio::join!(
+                    probe_hls_via_ffprobe_with_referer(ffmpeg_path, &m3u8_url, Some(&referer)),
+                    probe_hls_manifest_size(&m3u8_url, Some(&referer), parsed_meta.duration_secs)
+                );
+                Some((m3u8_url, iframe_label, hls_probe, m3u8_dur, m3u8_bytes))
+            }
+        );
+
+        let mut detected_quality = None;
+        let mut detected_fps = None;
+        let mut final_duration = parsed_meta.duration_secs;
+        let mut fps_by_quality = HashMap::new();
+        let mut video_sizes = HashMap::new();
+
+        if let Some((m3u8_url, iframe_label, hls_probe, m3u8_dur, m3u8_bytes)) = first_probe {
+            episodes[0].stream_url = Some(m3u8_url);
+            detected_quality = hls_probe
+                .as_ref()
+                .and_then(|p| p.quality.clone())
+                .or(iframe_label);
+            detected_fps = hls_probe.as_ref().and_then(|p| p.fps.clone());
+            final_duration = final_duration
+                .or_else(|| hls_probe.as_ref().and_then(|p| p.duration))
+                .or(m3u8_dur);
+
+            if let (Some(ref q), Some(ref f)) = (&detected_quality, &detected_fps) {
+                fps_by_quality.insert(q.clone(), vec![f.clone()]);
+            }
+            if let Some(est_bytes) =
+                m3u8_bytes.or_else(|| hls_probe.as_ref().and_then(|p| p.estimated_bytes))
+            {
+                video_sizes.insert("Max".to_string(), est_bytes);
+                if let Some(ref q) = detected_quality {
+                    video_sizes.insert(q.clone(), est_bytes);
+                    if let Some(ref f) = detected_fps {
+                        video_sizes.insert(format!("{q}|{f}"), est_bytes);
+                    }
+                }
+            }
+        }
+
+        let audio_sizes = crate::downloader::build_audio_size_estimates(final_duration, None);
+
+        return Ok(ProbedMedia {
+            url: page_url.to_string(),
+            title: title.clone(),
+            thumbnail: parsed_meta.poster_url,
+            meta: MediaMeta {
+                uploader: None,
+                view_count: None,
+                like_count: None,
+                duration_secs: final_duration,
+                release_year: parsed_meta.release_year,
+                genre: parsed_meta.genre,
+                extractor: Some("Sharecloudy".to_string()),
+                aspect_ratio: parsed_meta.aspect_ratio.or(Some(2.0 / 3.0)),
+            },
+            card_colors,
+            available_qualities: detected_quality.clone().into_iter().collect(),
+            available_fps: detected_fps.clone().into_iter().collect(),
+            fps_by_quality,
+            max_quality: detected_quality,
+            max_fps: detected_fps,
+            video_sizes,
+            audio_sizes,
+            referer: Some(referer),
+            custom_filename: Some(title),
+            episodes,
+        });
+    }
+
+    // 3. Movie mode (no `ep__b` episodes): check for <iframe ... src="https://sharecloudy.com/iframe/...">
+    let iframe_url = find_sharecloudy_iframe_src(&host_html).ok_or_else(|| {
+        "Aucun lecteur Sharecloudy (iframe) détecté sur cette page.".to_string()
+    })?;
+
+    // Look for .m3u8 in the host page first, otherwise fetch the Sharecloudy iframe page
     let (m3u8_url, iframe_label) = match find_m3u8_url(&host_html) {
         Some(url) => (url, None),
         None => {
-            let mut req = client.get(&iframe_url).timeout(Duration::from_secs(18));
-            if let Some(ref orig) = origin {
-                req = req.header("Referer", format!("{orig}/"));
-            }
-            let iframe_resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Impossible de charger le lecteur Sharecloudy : {e}"))?;
-            if !iframe_resp.status().is_success() {
-                return Err(format!(
-                    "Le lecteur Sharecloudy a renvoyé une erreur HTTP {}.",
-                    iframe_resp.status().as_u16()
-                ));
-            }
-            let iframe_html = iframe_resp
-                .text()
-                .await
-                .map_err(|e| format!("Impossible de lire le lecteur Sharecloudy : {e}"))?;
-
-            let found_m3u8 = find_m3u8_url(&iframe_html).ok_or_else(|| {
-                "Aucun flux .m3u8 trouvé dans la page Sharecloudy.".to_string()
-            })?;
-            let label = find_source_quality_label(&iframe_html);
-            (found_m3u8, label)
+            let iframe_referer = origin.as_deref().map(|o| format!("{o}/"));
+            resolve_sharecloudy_iframe_stream(&iframe_url, iframe_referer.as_deref()).await?
         }
     };
 
@@ -228,7 +419,142 @@ pub async fn extract_sharecloudy_media(
         audio_sizes,
         referer: Some(referer),
         custom_filename: Some(title),
+        episodes: Vec::new(),
     })
+}
+
+/// Scans HTML for elements matching `document.getElementsByClassName("ep__b")`
+/// and extracts each episode's `data-episode` and `data-lecteur` attributes to
+/// construct `https://sharecloudy.com/iframe/<data-lecteur>`.
+pub fn find_sharecloudy_episodes(html: &str) -> Vec<ProbedEpisode> {
+    let mut episodes: Vec<(usize, ProbedEpisode)> = Vec::new();
+    let mut seen_lecteurs: HashSet<String> = HashSet::new();
+    let mut cursor = 0;
+
+    while let Some(rel_lt) = html[cursor..].find('<') {
+        let tag_start = cursor + rel_lt;
+        let rest = &html[tag_start..];
+        let Some(gt_rel) = rest.find('>') else {
+            break;
+        };
+        let tag_end = tag_start + gt_rel + 1;
+        let tag = &html[tag_start..tag_end];
+        cursor = tag_end;
+
+        // Skip closing tags, comments, doctypes
+        if tag.starts_with("</") || tag.starts_with("<!") || tag.starts_with("<?") {
+            continue;
+        }
+
+        // Fast pre-check before attribute parsing
+        if !tag.contains("ep__b") {
+            continue;
+        }
+
+        let Some(class_attr) = extract_attr(tag, "class") else {
+            continue;
+        };
+        if !class_attr.split_ascii_whitespace().any(|c| c == "ep__b") {
+            continue;
+        }
+
+        let Some(lecteur_raw) = extract_attr(tag, "data-lecteur") else {
+            continue;
+        };
+        let lecteur = lecteur_raw.trim().to_string();
+        if lecteur.is_empty() || !seen_lecteurs.insert(lecteur.clone()) {
+            continue;
+        }
+
+        let iframe_url = if lecteur.starts_with("http://") || lecteur.starts_with("https://") {
+            lecteur.clone()
+        } else {
+            format!(
+                "https://sharecloudy.com/iframe/{}",
+                lecteur.trim_start_matches('/')
+            )
+        };
+
+        let ep_num_raw = extract_attr(tag, "data-episode")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let number = if ep_num_raw.is_empty() {
+            (episodes.len() + 1).to_string()
+        } else {
+            ep_num_raw
+        };
+
+        // Extract optional informative inner text (skip if it's purely the episode number)
+        let tag_name = tag[1..]
+            .split(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut label = String::new();
+        if !tag_name.is_empty() && !tag.ends_with("/>") {
+            let close_tag = format!("</{tag_name}>");
+            if let Some(close_rel) = find_ascii_ci(&html[tag_end..html.len().min(tag_end + 400)], &close_tag) {
+                let raw_inner = &html[tag_end..tag_end + close_rel];
+                let clean_inner = decode_html_entities(&strip_tags(raw_inner))
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let trimmed_lower = clean_inner.to_lowercase();
+                let num_lower = number.to_lowercase();
+                let is_redundant = clean_inner.is_empty()
+                    || trimmed_lower == num_lower
+                    || trimmed_lower == format!("0{num_lower}")
+                    || trimmed_lower == format!("e{num_lower}")
+                    || trimmed_lower == format!("ep {num_lower}")
+                    || trimmed_lower == format!("ep. {num_lower}")
+                    || trimmed_lower == format!("épisode {num_lower}")
+                    || trimmed_lower == format!("episode {num_lower}");
+                if !is_redundant {
+                    label = clean_inner;
+                }
+            }
+        }
+
+        let order_idx = episodes.len();
+        episodes.push((
+            order_idx,
+            ProbedEpisode {
+                number,
+                label,
+                lecteur_id: lecteur,
+                iframe_url,
+                stream_url: None,
+            },
+        ));
+    }
+
+    // Sort naturally by numeric episode number while preserving DOM order for ties
+    episodes.sort_by(|(idx_a, a), (idx_b, b)| {
+        let num_a = parse_leading_episode_int(&a.number);
+        let num_b = parse_leading_episode_int(&b.number);
+        match (num_a, num_b) {
+            (Some(na), Some(nb)) => na.cmp(&nb).then_with(|| idx_a.cmp(idx_b)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => idx_a.cmp(idx_b),
+        }
+    });
+
+    episodes.into_iter().map(|(_, ep)| ep).collect()
+}
+
+fn parse_leading_episode_int(raw: &str) -> Option<u32> {
+    let digits: String = raw
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
 }
 
 /// Zero-allocation ASCII case-insensitive substring search (needle must be lowercase ASCII).
@@ -689,5 +1015,39 @@ mod tests {
         assert_eq!(parse_french_duration("1h 38m"), Some(5880.0));
         assert_eq!(parse_french_duration("2h05"), Some(7500.0));
         assert_eq!(parse_french_duration("95 min"), Some(5700.0));
+    }
+
+    #[test]
+    fn detects_sharecloudy_series_episodes_and_ignores_movies() {
+        let movie_html = r#"<div class="ep__box"><iframe src="https://sharecloudy.com/iframe/5e728462"></iframe></div>"#;
+        assert!(find_sharecloudy_episodes(movie_html).is_empty());
+
+        let series_html = r#"
+        <div class="episodes">
+          <button class="ep__b" data-episode="10" data-lecteur="lect10">10</button>
+          <button class="ep__b active" data-episode="2" data-lecteur="lect02">Épisode 2 : Le retour</button>
+          <button class="ep__b" data-episode="1" data-lecteur="lect01">1</button>
+          <button class="ep__b" data-episode="1" data-lecteur="lect01">Duplicate</button>
+          <button class="ep__box" data-episode="99" data-lecteur="ignored">Not ep__b</button>
+        </div>
+        "#;
+        let eps = find_sharecloudy_episodes(series_html);
+        assert_eq!(eps.len(), 3);
+        assert_eq!(eps[0].number, "1");
+        assert_eq!(eps[0].lecteur_id, "lect01");
+        assert_eq!(eps[0].iframe_url, "https://sharecloudy.com/iframe/lect01");
+        assert_eq!(eps[0].label, "");
+
+        assert_eq!(eps[1].number, "2");
+        assert_eq!(eps[1].iframe_url, "https://sharecloudy.com/iframe/lect02");
+        assert_eq!(eps[1].label, "Épisode 2 : Le retour");
+
+        assert_eq!(eps[2].number, "10");
+        assert_eq!(eps[2].iframe_url, "https://sharecloudy.com/iframe/lect10");
+
+        assert!(is_sharecloudy_iframe_url("https://sharecloudy.com/iframe/lect01"));
+        assert!(!is_sharecloudy_iframe_url("https://sharecloudy.com/iframe/"));
+        assert!(is_sharecloudy_mirror_url("https://edmovo.com/0ec8355/s/edmovo/16941897"));
+        assert!(is_sharecloudy_mirror_url("https://edmovo.com/0ec8355/b/edmovo/16941897/1"));
     }
 }

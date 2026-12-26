@@ -48,6 +48,15 @@ export interface Translations {
     removeFileTooltip: (name: string) => string;
     multiSelectedCount: (count: number) => string;
     selectedFilesAria: string;
+    episodesCount: (count: number) => string;
+    episodesSelectedCount: (selected: number, total: number) => string;
+    episodeLabel: (num: string) => string;
+    selectAllEpisodes: string;
+    deselectAllEpisodes: string;
+    downloadEpisodeTitle: (num: string) => string;
+    downloadSelectedEpisodes: (count: number) => string;
+    episodeQueuedLabel: string;
+    episodesListAria: string;
     retryLinkTitle: string;
     retry: string;
     clearErrorAria: string;
@@ -308,6 +317,16 @@ const FR: Translations = {
     removeFileTooltip: (name) => `Retirer ${name}`,
     multiSelectedCount: (count) => `${count} médias sélectionnés`,
     selectedFilesAria: "Fichiers sélectionnés",
+    episodesCount: (count) => (count > 1 ? `${count} épisodes` : `${count} épisode`),
+    episodesSelectedCount: (selected, total) => `${selected} / ${total} sélectionnés`,
+    episodeLabel: (num) => `Épisode ${num}`,
+    selectAllEpisodes: "Tout sélectionner",
+    deselectAllEpisodes: "Tout désélectionner",
+    downloadEpisodeTitle: (num) => `Télécharger l'épisode ${num}`,
+    downloadSelectedEpisodes: (count) =>
+      count > 1 ? `Télécharger ${count} épisodes` : `Télécharger ${count} épisode`,
+    episodeQueuedLabel: "En file",
+    episodesListAria: "Épisodes disponibles",
     retryLinkTitle: "Réessayer d'analyser ce lien",
     retry: "Réessayer",
     clearErrorAria: "Effacer l'erreur et le lien",
@@ -569,6 +588,16 @@ const EN: Translations = {
     removeFileTooltip: (name) => `Remove ${name}`,
     multiSelectedCount: (count) => `${count} media files selected`,
     selectedFilesAria: "Selected files",
+    episodesCount: (count) => (count === 1 ? "1 episode" : `${count} episodes`),
+    episodesSelectedCount: (selected, total) => `${selected} / ${total} selected`,
+    episodeLabel: (num) => `Episode ${num}`,
+    selectAllEpisodes: "Select all",
+    deselectAllEpisodes: "Deselect all",
+    downloadEpisodeTitle: (num) => `Download episode ${num}`,
+    downloadSelectedEpisodes: (count) =>
+      count === 1 ? "Download 1 episode" : `Download ${count} episodes`,
+    episodeQueuedLabel: "Queued",
+    episodesListAria: "Available episodes",
     retryLinkTitle: "Retry analyzing this link",
     retry: "Retry",
     clearErrorAria: "Clear error and link",
@@ -834,6 +863,17 @@ const RU: Translations = {
     multiSelectedCount: (count) =>
       `Выбрано ${count} ${ruPlural(count, "файл", "файла", "файлов")}`,
     selectedFilesAria: "Выбранные файлы",
+    episodesCount: (count) =>
+      `${count} ${ruPlural(count, "эпизод", "эпизода", "эпизодов")}`,
+    episodesSelectedCount: (selected, total) => `Выбрано ${selected} из ${total}`,
+    episodeLabel: (num) => `Эпизод ${num}`,
+    selectAllEpisodes: "Выбрать все",
+    deselectAllEpisodes: "Снять выбор",
+    downloadEpisodeTitle: (num) => `Скачать эпизод ${num}`,
+    downloadSelectedEpisodes: (count) =>
+      `Скачать ${count} ${ruPlural(count, "эпизод", "эпизода", "эпизодов")}`,
+    episodeQueuedLabel: "В очереди",
+    episodesListAria: "Доступные эпизоды",
     retryLinkTitle: "Повторить анализ ссылки",
     retry: "Повторить",
     clearErrorAria: "Очистить ошибку и ссылку",

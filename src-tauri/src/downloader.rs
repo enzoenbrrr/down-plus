@@ -520,6 +520,45 @@ impl DownloadManager {
             return;
         }
 
+        // Resolve Sharecloudy episode iframe URL (`https://sharecloudy.com/iframe/<data-lecteur>`)
+        // to its live `.m3u8` stream right before download starts (keeps `item.url` stable for retries).
+        let effective_url = if crate::sharecloudy::is_sharecloudy_iframe_url(&item.url) {
+            item.status = "fetching_info".to_string();
+            item.stage_label = Some("Extraction du flux Sharecloudy...".to_string());
+            self.upsert_and_emit(&app, &item, false).await;
+
+            match crate::sharecloudy::resolve_sharecloudy_iframe_stream(
+                &item.url,
+                item.referer.as_deref(),
+            )
+            .await
+            {
+                Ok((m3u8_url, _label)) => {
+                    if item.referer.is_none() {
+                        item.referer = Some("https://sharecloudy.com/".to_string());
+                    }
+                    m3u8_url
+                }
+                Err(err_msg) => {
+                    self.cleanup_download_staging(&item.id, &staging_dir).await;
+                    item.status = "error".to_string();
+                    item.error = Some(err_msg);
+                    item.speed = None;
+                    item.eta = None;
+                    item.stage_label = None;
+                    self.upsert_and_emit(&app, &item, true).await;
+                    return;
+                }
+            }
+        } else {
+            item.url.clone()
+        };
+
+        if self.is_cancelled(&item.id).await {
+            self.cleanup_download_staging(&item.id, &staging_dir).await;
+            return;
+        }
+
         // Phase 2: Download + FFmpeg encoding via yt-dlp inside isolated staging directory
         item.status = "downloading".to_string();
         item.stage_label = Some("Téléchargement...".to_string());
@@ -529,6 +568,7 @@ impl DownloadManager {
             .run_ytdlp_download(
                 &app,
                 &mut item,
+                &effective_url,
                 &settings,
                 &staging_dir,
                 &ytdlp_path,
@@ -560,6 +600,7 @@ impl DownloadManager {
                         .run_ytdlp_download(
                             &app,
                             &mut item,
+                            &effective_url,
                             &settings,
                             &staging_dir,
                             &ytdlp_path,
@@ -673,13 +714,13 @@ impl DownloadManager {
                 clear_dir_contents(&staging_dir);
 
                 // If it's a raw HLS/M3U8 link and FFmpeg is available, try direct FFmpeg fallback inside staging
-                if is_hls_url(&item.url) {
+                if is_hls_url(&effective_url) {
                     if let Some(ref ff) = ffmpeg_path {
                         item.stage_label = Some("Téléchargement direct FFmpeg (HLS)...".to_string());
                         self.upsert_and_emit(&app, &item, false).await;
 
                         match self
-                            .run_direct_ffmpeg_hls(&app, &mut item, &settings, &staging_dir, ff)
+                            .run_direct_ffmpeg_hls(&app, &mut item, &effective_url, &settings, &staging_dir, ff)
                             .await
                         {
                             Ok(staged_path) => {
@@ -800,6 +841,7 @@ impl DownloadManager {
         &self,
         app: &AppHandle,
         item: &mut DownloadItem,
+        effective_url: &str,
         settings: &AppSettings,
         staging_dir: &Path,
         ytdlp_path: &Path,
@@ -907,7 +949,7 @@ impl DownloadManager {
             }
         }
 
-        cmd.arg(&item.url);
+        cmd.arg(effective_url);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let mut child = cmd
@@ -1300,6 +1342,7 @@ impl DownloadManager {
         &self,
         app: &AppHandle,
         item: &mut DownloadItem,
+        effective_url: &str,
         settings: &AppSettings,
         staging_dir: &Path,
         ffmpeg_path: &Path,
@@ -1335,7 +1378,7 @@ impl DownloadManager {
         if let Some(ref referer) = item.referer {
             cmd.args(["-headers", &format!("Referer: {referer}\r\n")]);
         }
-        cmd.args(["-i", &item.url]);
+        cmd.args(["-i", effective_url]);
 
         if item.mode == "audio" {
             cmd.arg("-vn");
@@ -2619,8 +2662,10 @@ pub async fn probe_media_before_download(
     let ffmpeg_bin = resolve_binary("ffmpeg", settings.custom_ffmpeg_path.as_deref());
     let ffmpeg_path = ffmpeg_bin.as_ref().map(|b| b.path.as_path());
 
-    // Dedicated Sharecloudy mirror page extractor (e.g. https://edmovo.com/0ec8355/b/edmovo/16941897)
-    if crate::sharecloudy::is_sharecloudy_mirror_url(&cleaned_url) {
+    // Dedicated Sharecloudy mirror / iframe extractor (movies & series episodes)
+    if crate::sharecloudy::is_sharecloudy_mirror_url(&cleaned_url)
+        || crate::sharecloudy::is_sharecloudy_iframe_url(&cleaned_url)
+    {
         return crate::sharecloudy::extract_sharecloudy_media(app, &cleaned_url, ffmpeg_path).await;
     }
 
@@ -2736,6 +2781,7 @@ pub async fn probe_media_before_download(
                 audio_sizes,
                 referer: None,
                 custom_filename: None,
+                episodes: Vec::new(),
             })
         }
         Err(yt_err) => {
@@ -2785,6 +2831,7 @@ pub async fn probe_media_before_download(
                         audio_sizes,
                         referer: None,
                         custom_filename: None,
+                        episodes: Vec::new(),
                     });
                 }
             }

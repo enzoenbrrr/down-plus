@@ -28,6 +28,7 @@ import {
   type LocalMediaInfo,
   type MediaMode,
   type ProbePartial,
+  type ProbedEpisode,
   type ProbedMedia,
 } from "../types/kino";
 import {
@@ -319,6 +320,14 @@ function humanizeLinkError(
   };
 }
 
+function formatEpisodeBadge(num: string): string {
+  const trimmed = num.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return `E${trimmed.padStart(2, "0")}`;
+  }
+  return trimmed.toUpperCase() || "EP";
+}
+
 interface UrlPreviewSnapshot {
   url: string;
   probing: boolean;
@@ -330,6 +339,7 @@ interface UrlPreviewSnapshot {
   extractor: string | null;
   aspectRatio: number | null;
   referer: string | null;
+  episodes: ProbedEpisode[];
 }
 
 function getInitialBrowserDemoPreview(): {
@@ -420,6 +430,46 @@ function getInitialBrowserDemoPreview(): {
           "320 kbps": 25_360_000,
           default: 10_144_000,
         },
+      },
+    };
+  }
+  if (demo === "series") {
+    const demoUrl = "https://edmovo.com/0ec8355/b/edmovo/16941897";
+    return {
+      url: demoUrl,
+      probing: false,
+      partial: null,
+      error: null,
+      probed: {
+        url: demoUrl,
+        title: "Stranger Things — Saison 5",
+        thumbnail: null,
+        meta: {
+          uploader: null,
+          viewCount: null,
+          likeCount: null,
+          durationSecs: 3180,
+          releaseYear: "2026",
+          genre: "Science-Fiction",
+          extractor: "Sharecloudy",
+          aspectRatio: 2 / 3,
+        },
+        cardColors: null,
+        availableQualities: ["HD"],
+        availableFps: ["24 IPS"],
+        fpsByQuality: { HD: ["24 IPS"] },
+        maxQuality: "HD",
+        maxFps: "24 IPS",
+        videoSizes: { Max: 685_000_000, HD: 685_000_000, "HD|24 IPS": 685_000_000 },
+        audioSizes: { default: 32_000_000 },
+        referer: "https://sharecloudy.com/",
+        customFilename: "Stranger Things — Saison 5",
+        episodes: Array.from({ length: 8 }, (_, i) => ({
+          number: String(i + 1),
+          label: i === 0 ? "Chapitre Un : La Mission" : "",
+          lecteurId: `demo-ep-${i + 1}`,
+          iframeUrl: `https://sharecloudy.com/iframe/demo-ep-${i + 1}`,
+        })),
       },
     };
   }
@@ -540,6 +590,8 @@ function resolvePreviewEstimatedBytes(
   return baseBytes ?? null;
 }
 
+const recentProbeCache = new Map<string, { data: ProbedMedia; cachedAt: number }>();
+
 export const InputBar = memo(function InputBar({
   mode,
   quality,
@@ -591,6 +643,7 @@ export const InputBar = memo(function InputBar({
         extractor: init.probed.meta.extractor,
         aspectRatio: init.probed.meta.aspectRatio,
         referer: init.probed.referer ?? null,
+        episodes: init.probed.episodes ?? [],
       };
     }
     if (init.probing) {
@@ -605,6 +658,7 @@ export const InputBar = memo(function InputBar({
         extractor: init.partial?.extractor ?? null,
         aspectRatio: init.partial?.aspectRatio ?? null,
         referer: init.partial?.referer ?? null,
+        episodes: [],
       };
     }
     return null;
@@ -618,6 +672,11 @@ export const InputBar = memo(function InputBar({
   const [displayLocalFiles, setDisplayLocalFiles] = useState<LocalMediaInfo[]>(localFiles);
   const [loadedThumbUrl, setLoadedThumbUrl] = useState<string | null>(null);
   const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
+  const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(
+    () => new Set((demoInit.current?.probed?.episodes ?? []).map((ep) => ep.lecteurId))
+  );
+  const [queuedEpisodeIds, setQueuedEpisodeIds] = useState<Set<string>>(() => new Set());
+  const [submittingEpisodeId, setSubmittingEpisodeId] = useState<string | null>(null);
   const [inputFocused, setInputFocused] = useState(false);
 
   const [activeQuality, setActiveQuality] = useState<string>(quality);
@@ -639,7 +698,6 @@ export const InputBar = memo(function InputBar({
     demoInit.current?.probed ? demoInit.current.url : null
   );
   const inFlightRef = useRef<{ url: string; promise: Promise<ProbedMedia> } | null>(null);
-  const probeCacheRef = useRef<Map<string, { data: ProbedMedia; cachedAt: number }>>(new Map());
 
   // Subscribe to progressive partial metadata events while a URL probe is in flight
   useEffect(() => {
@@ -746,8 +804,20 @@ export const InputBar = memo(function InputBar({
   const convTargetIsAudio = isAudioFormat(convFormat);
   const convIsLosslessAudio = convFormat === "WAV" || convFormat === "FLAC";
 
+  const probedEpisodes = probed?.episodes ?? [];
+  const isProbedSeries = probedEpisodes.length > 0;
+  const selectedEpisodesCount = useMemo(
+    () => probedEpisodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId)).length,
+    [probedEpisodes, selectedEpisodeIds]
+  );
+
   const hasReadyUrlMetadata = Boolean(
-    !isLocalMode && probed && probedInputUrlRef.current === trimmed && !probing && !submitting
+    !isLocalMode &&
+      probed &&
+      probedInputUrlRef.current === trimmed &&
+      !probing &&
+      !submitting &&
+      (!isProbedSeries || selectedEpisodesCount > 0)
   );
   const hasReadyLocalFiles = Boolean(isLocalMode && !localProbing && !localSubmitting);
   const hasReadySubmission = hasReadyUrlMetadata || hasReadyLocalFiles;
@@ -778,6 +848,7 @@ export const InputBar = memo(function InputBar({
         extractor: probed.meta.extractor,
         aspectRatio: probed.meta.aspectRatio,
         referer: probed.referer ?? null,
+        episodes: probed.episodes ?? [],
       };
     }
     const partial = partialProbe && partialProbe.url === trimmed ? partialProbe : null;
@@ -792,6 +863,7 @@ export const InputBar = memo(function InputBar({
       extractor: partial?.extractor ?? null,
       aspectRatio: partial?.aspectRatio ?? null,
       referer: partial?.referer ?? null,
+      episodes: [],
     };
   }, [showUrlPreview, probed, trimmed, isProbingCurrentUrl, partialProbe]);
 
@@ -877,6 +949,8 @@ export const InputBar = memo(function InputBar({
     setProbeError(null);
     setProbing(false);
     setProbingUrl(null);
+    setSelectedEpisodeIds(new Set());
+    setQueuedEpisodeIds(new Set());
     setActiveQuality(quality);
     setActiveFps(fps);
     if (isLocalMode) {
@@ -889,6 +963,8 @@ export const InputBar = memo(function InputBar({
     (cleaned: string, result: ProbedMedia) => {
       probedInputUrlRef.current = cleaned;
       setProbed(result);
+      setSelectedEpisodeIds(new Set((result.episodes ?? []).map((ep) => ep.lecteurId)));
+      setQueuedEpisodeIds(new Set());
       setPartialProbe(null);
       setProbeError(null);
       const expandedQ = buildExpandedQualities(result.availableQualities, result.maxQuality);
@@ -925,13 +1001,13 @@ export const InputBar = memo(function InputBar({
       // link shows metadata & cached thumbnail instantly without a redundant yt-dlp round-trip.
       const PROBE_CACHE_TTL_MS = 180_000;
       if (!forceRefresh) {
-        const cached = probeCacheRef.current.get(cleaned);
+        const cached = recentProbeCache.get(cleaned);
         if (cached && Date.now() - cached.cachedAt < PROBE_CACHE_TTL_MS) {
           applyProbedResult(cleaned, cached.data);
           return Promise.resolve(cached.data);
         }
       } else {
-        probeCacheRef.current.delete(cleaned);
+        recentProbeCache.delete(cleaned);
         setFailedThumbUrl(null);
       }
 
@@ -944,12 +1020,11 @@ export const InputBar = memo(function InputBar({
       const promise = probeMedia(cleaned)
         .then((result) => {
           // Store in bounded in-memory LRU cache (max 20 entries)
-          const cache = probeCacheRef.current;
-          cache.delete(cleaned);
-          cache.set(cleaned, { data: result, cachedAt: Date.now() });
-          if (cache.size > 20) {
-            const oldestKey = cache.keys().next().value;
-            if (oldestKey !== undefined) cache.delete(oldestKey);
+          recentProbeCache.delete(cleaned);
+          recentProbeCache.set(cleaned, { data: result, cachedAt: Date.now() });
+          if (recentProbeCache.size > 20) {
+            const oldestKey = recentProbeCache.keys().next().value;
+            if (oldestKey !== undefined) recentProbeCache.delete(oldestKey);
           }
 
           if (probeSeqRef.current === seq) {
@@ -1122,6 +1197,107 @@ export const InputBar = memo(function InputBar({
     closePopover(formatPopId);
   }
 
+  function resolveVideoDownloadSpecs(media: ProbedMedia) {
+    const expandedQ = buildExpandedQualities(media.availableQualities, media.maxQuality);
+    const finalQuality =
+      mode === "audio"
+        ? isLosslessAudio
+          ? "Lossless"
+          : audioBitrate
+        : activeQuality === "Max"
+          ? "Max"
+          : expandedQ && expandedQ.length > 0
+            ? pickClosestOption(activeQuality, expandedQ, getQualityRank)
+            : activeQuality;
+
+    const lookupQ = finalQuality === "Max" ? media.maxQuality : finalQuality;
+    const expandedF = buildExpandedFps(
+      lookupQ ? media.fpsByQuality[lookupQ] : null,
+      media.availableFps,
+      (lookupQ && media.fpsByQuality[lookupQ]?.[0]) || media.maxFps
+    );
+
+    const finalFps =
+      mode === "audio"
+        ? "Audio"
+        : activeFps === "Max"
+          ? "Max"
+          : expandedF && expandedF.length > 0
+            ? pickClosestOption(activeFps, expandedF, getFpsRank)
+            : activeFps;
+
+    return { finalQuality, finalFps };
+  }
+
+  function buildEpisodeDownloadRequest(
+    media: ProbedMedia,
+    ep: ProbedEpisode,
+    finalQuality: string,
+    finalFps: string
+  ): DownloadRequest {
+    const epBadge = formatEpisodeBadge(ep.number);
+    const epTitleSuffix = ep.label ? ep.label : t.input.episodeLabel(ep.number);
+    const fullTitle = `${media.title} — ${epTitleSuffix}`;
+    const customFilename = `${media.customFilename || media.title} - ${epBadge}`;
+
+    return {
+      url: ep.iframeUrl,
+      mode,
+      format,
+      quality: finalQuality,
+      fps: finalFps,
+      probed: {
+        ...media,
+        url: ep.iframeUrl,
+        title: fullTitle,
+        customFilename,
+        referer: media.referer || "https://sharecloudy.com/",
+        episodes: [],
+      },
+    };
+  }
+
+  function toggleEpisodeSelection(lecteurId: string) {
+    setSelectedEpisodeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(lecteurId)) {
+        next.delete(lecteurId);
+      } else {
+        next.add(lecteurId);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAllEpisodes() {
+    if (!probed?.episodes?.length) return;
+    if (selectedEpisodesCount === probed.episodes.length) {
+      setSelectedEpisodeIds(new Set());
+    } else {
+      setSelectedEpisodeIds(new Set(probed.episodes.map((ep) => ep.lecteurId)));
+    }
+  }
+
+  async function handleQuickDownloadEpisode(ep: ProbedEpisode) {
+    if (!probed || submitting || submittingEpisodeId) return;
+    setSubmittingEpisodeId(ep.lecteurId);
+    try {
+      const { finalQuality, finalFps } = resolveVideoDownloadSpecs(probed);
+      await onSubmit(buildEpisodeDownloadRequest(probed, ep, finalQuality, finalFps));
+      setQueuedEpisodeIds((prev) => {
+        const next = new Set(prev);
+        next.add(ep.lecteurId);
+        return next;
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const parsed = humanizeLinkError(rawMsg, t);
+      onError(parsed.title, parsed.message);
+    } finally {
+      setSubmittingEpisodeId(null);
+    }
+  }
+
   async function submitCurrent() {
     // Branch 1: Local file(s) conversion submission
     if (isLocalMode) {
@@ -1152,7 +1328,7 @@ export const InputBar = memo(function InputBar({
 
     // Branch 2: URL download submission (gated strictly until metadata is ready)
     if (!hasReadyUrlMetadata || !probed) {
-      if (isValidProbeableUrl(trimmed) && !probing && !submitting) {
+      if (isValidProbeableUrl(trimmed) && !probing && !submitting && !isProbedSeries) {
         runAutoProbe(trimmed).catch(() => {});
       } else if (trimmed && !isValidProbeableUrl(trimmed) && !probing && !submitting) {
         setProbeError({
@@ -1168,33 +1344,17 @@ export const InputBar = memo(function InputBar({
     setSubmitting(true);
     try {
       const media = probed;
-      const expandedQ = buildExpandedQualities(media.availableQualities, media.maxQuality);
-      const finalQuality =
-        mode === "audio"
-          ? isLosslessAudio
-            ? "Lossless"
-            : audioBitrate
-          : activeQuality === "Max"
-            ? "Max"
-            : expandedQ && expandedQ.length > 0
-              ? pickClosestOption(activeQuality, expandedQ, getQualityRank)
-              : activeQuality;
+      const { finalQuality, finalFps } = resolveVideoDownloadSpecs(media);
 
-      const lookupQ = finalQuality === "Max" ? media.maxQuality : finalQuality;
-      const expandedF = buildExpandedFps(
-        lookupQ ? media.fpsByQuality[lookupQ] : null,
-        media.availableFps,
-        (lookupQ && media.fpsByQuality[lookupQ]?.[0]) || media.maxFps
-      );
-
-      const finalFps =
-        mode === "audio"
-          ? "Audio"
-          : activeFps === "Max"
-            ? "Max"
-            : expandedF && expandedF.length > 0
-              ? pickClosestOption(activeFps, expandedF, getFpsRank)
-              : activeFps;
+      if (media.episodes && media.episodes.length > 0) {
+        const chosen = media.episodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId));
+        if (chosen.length === 0) return;
+        for (const ep of chosen) {
+          await onSubmit(buildEpisodeDownloadRequest(media, ep, finalQuality, finalFps));
+        }
+        clearInputAndPreview();
+        return;
+      }
 
       await onSubmit({
         url: media.url,
@@ -1296,17 +1456,24 @@ export const InputBar = memo(function InputBar({
       : t.input.placeholderMultiLocal(localFiles.length)
     : t.input.placeholderIdle;
 
+  const activeEpisodes = activeUrlPreview?.episodes ?? [];
+  const isSeriesPreview = activeEpisodes.length > 0;
+
   const sendTitle = isLocalMode
     ? hasReadyLocalFiles
       ? localFiles.length === 1
         ? t.input.sendConvertSingle(convFormat)
         : t.input.sendConvertMulti(localFiles.length)
       : t.input.sendProbingFiles
-    : hasReadyUrlMetadata
-      ? t.input.sendDownload
-      : probing
-        ? t.input.sendProbing
-        : t.input.sendWaiting;
+    : isProbedSeries
+      ? selectedEpisodesCount > 0
+        ? t.input.downloadSelectedEpisodes(selectedEpisodesCount)
+        : t.input.episodesSelectedCount(0, probedEpisodes.length)
+      : hasReadyUrlMetadata
+        ? t.input.sendDownload
+        : probing
+          ? t.input.sendProbing
+          : t.input.sendWaiting;
 
   const gooBorderColor = dragActive
     ? "rgb(255 206 137 / 0.65)"
@@ -1325,6 +1492,7 @@ export const InputBar = memo(function InputBar({
   const canClickPreviewToSubmit =
     showPreview &&
     hasReadySubmission &&
+    !isSeriesPreview &&
     (activePreviewKind === "url" || activePreviewKind === "local");
 
   function handlePreviewCardClick(e: MouseEvent<HTMLDivElement>) {
@@ -1821,6 +1989,87 @@ export const InputBar = memo(function InputBar({
                 </div>
               </div>
 
+              {isSeriesPreview && (
+                <div className="kino-episodes-section">
+                  <div className="kino-episodes-head">
+                    <span className="kino-episodes-count">
+                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
+                    </span>
+                    <button
+                      type="button"
+                      className="kino-episodes-toggle"
+                      tabIndex={showPreview ? 0 : -1}
+                      disabled={isDisabled}
+                      onClick={toggleSelectAllEpisodes}
+                    >
+                      {selectedEpisodesCount === activeEpisodes.length
+                        ? t.input.deselectAllEpisodes
+                        : t.input.selectAllEpisodes}
+                    </button>
+                  </div>
+
+                  <ul
+                    className="kino-episodes-list kino-scroll"
+                    data-lenis-prevent
+                    aria-label={t.input.episodesListAria}
+                  >
+                    {activeEpisodes.map((ep) => {
+                      const isSelected = selectedEpisodeIds.has(ep.lecteurId);
+                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
+                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
+                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
+                      return (
+                        <li
+                          key={ep.lecteurId}
+                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className="kino-episode-select-btn"
+                            tabIndex={showPreview ? 0 : -1}
+                            disabled={isDisabled}
+                            aria-pressed={isSelected}
+                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
+                          >
+                            <span
+                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
+                              aria-hidden="true"
+                            >
+                              {isSelected && <UiIcon name="check" size={10} />}
+                            </span>
+                            <span className="kino-episode-badge">
+                              {formatEpisodeBadge(ep.number)}
+                            </span>
+                            <span className="kino-episode-name" title={displayLabel}>
+                              {displayLabel}
+                            </span>
+                          </button>
+
+                          {isQueued ? (
+                            <span className="kino-episode-queued-pill">
+                              <UiIcon name="check" size={10} />
+                              <span>{t.input.episodeQueuedLabel}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="kino-episode-dl-btn"
+                              tabIndex={showPreview ? 0 : -1}
+                              disabled={isDisabled || isEpisodeSubmitting}
+                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
+                              title={t.input.downloadEpisodeTitle(ep.number)}
+                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
+                            >
+                              <UiIcon name="download" size={12} />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               {previewOptionsFooter}
             </div>
           )}
@@ -1949,6 +2198,87 @@ export const InputBar = memo(function InputBar({
                 </div>
               </div>
 
+              {isSeriesPreview && (
+                <div className="kino-episodes-section">
+                  <div className="kino-episodes-head">
+                    <span className="kino-episodes-count">
+                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
+                    </span>
+                    <button
+                      type="button"
+                      className="kino-episodes-toggle"
+                      tabIndex={showPreview ? 0 : -1}
+                      disabled={isDisabled}
+                      onClick={toggleSelectAllEpisodes}
+                    >
+                      {selectedEpisodesCount === activeEpisodes.length
+                        ? t.input.deselectAllEpisodes
+                        : t.input.selectAllEpisodes}
+                    </button>
+                  </div>
+
+                  <ul
+                    className="kino-episodes-list kino-scroll"
+                    data-lenis-prevent
+                    aria-label={t.input.episodesListAria}
+                  >
+                    {activeEpisodes.map((ep) => {
+                      const isSelected = selectedEpisodeIds.has(ep.lecteurId);
+                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
+                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
+                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
+                      return (
+                        <li
+                          key={ep.lecteurId}
+                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className="kino-episode-select-btn"
+                            tabIndex={showPreview ? 0 : -1}
+                            disabled={isDisabled}
+                            aria-pressed={isSelected}
+                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
+                          >
+                            <span
+                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
+                              aria-hidden="true"
+                            >
+                              {isSelected && <UiIcon name="check" size={10} />}
+                            </span>
+                            <span className="kino-episode-badge">
+                              {formatEpisodeBadge(ep.number)}
+                            </span>
+                            <span className="kino-episode-name" title={displayLabel}>
+                              {displayLabel}
+                            </span>
+                          </button>
+
+                          {isQueued ? (
+                            <span className="kino-episode-queued-pill">
+                              <UiIcon name="check" size={10} />
+                              <span>{t.input.episodeQueuedLabel}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="kino-episode-dl-btn"
+                              tabIndex={showPreview ? 0 : -1}
+                              disabled={isDisabled || isEpisodeSubmitting}
+                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
+                              title={t.input.downloadEpisodeTitle(ep.number)}
+                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
+                            >
+                              <UiIcon name="download" size={12} />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               {previewOptionsFooter}
             </div>
           )}
@@ -1982,7 +2312,11 @@ export const InputBar = memo(function InputBar({
                     <span className="kino-skeleton kino-skeleton-fill" aria-hidden="true" />
                   ) : (
                     <div className="kino-preview-thumb-fallback kino-field-reveal" aria-hidden="true">
-                      {activeUrlPreview.extractor || t.input.mediaFallback}
+                      {previewThumbVariant === "is-portrait" ? (
+                        <UiIcon name="film" size={14} />
+                      ) : (
+                        activeUrlPreview.extractor || t.input.mediaFallback
+                      )}
                     </div>
                   )}
                 </div>
@@ -2006,6 +2340,13 @@ export const InputBar = memo(function InputBar({
                       referer={activeUrlPreview.referer}
                       showLabel
                     />
+
+                    {isSeriesPreview && (
+                      <span className="kino-preview-meta-item kino-field-reveal">
+                        <UiIcon name="film" size={11} />
+                        <span>{t.input.episodesCount(activeEpisodes.length)}</span>
+                      </span>
+                    )}
 
                     {previewDuration ? (
                       <span className="kino-preview-meta-item kino-field-reveal">
@@ -2047,6 +2388,87 @@ export const InputBar = memo(function InputBar({
                   {previewSendButton}
                 </div>
               </div>
+
+              {isSeriesPreview && (
+                <div className="kino-episodes-section">
+                  <div className="kino-episodes-head">
+                    <span className="kino-episodes-count">
+                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
+                    </span>
+                    <button
+                      type="button"
+                      className="kino-episodes-toggle"
+                      tabIndex={showPreview ? 0 : -1}
+                      disabled={isDisabled}
+                      onClick={toggleSelectAllEpisodes}
+                    >
+                      {selectedEpisodesCount === activeEpisodes.length
+                        ? t.input.deselectAllEpisodes
+                        : t.input.selectAllEpisodes}
+                    </button>
+                  </div>
+
+                  <ul
+                    className="kino-episodes-list kino-scroll"
+                    data-lenis-prevent
+                    aria-label={t.input.episodesListAria}
+                  >
+                    {activeEpisodes.map((ep) => {
+                      const isSelected = selectedEpisodeIds.has(ep.lecteurId);
+                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
+                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
+                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
+                      return (
+                        <li
+                          key={ep.lecteurId}
+                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className="kino-episode-select-btn"
+                            tabIndex={showPreview ? 0 : -1}
+                            disabled={isDisabled}
+                            aria-pressed={isSelected}
+                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
+                          >
+                            <span
+                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
+                              aria-hidden="true"
+                            >
+                              {isSelected && <UiIcon name="check" size={10} />}
+                            </span>
+                            <span className="kino-episode-badge">
+                              {formatEpisodeBadge(ep.number)}
+                            </span>
+                            <span className="kino-episode-name" title={displayLabel}>
+                              {displayLabel}
+                            </span>
+                          </button>
+
+                          {isQueued ? (
+                            <span className="kino-episode-queued-pill">
+                              <UiIcon name="check" size={10} />
+                              <span>{t.input.episodeQueuedLabel}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="kino-episode-dl-btn"
+                              tabIndex={showPreview ? 0 : -1}
+                              disabled={isDisabled || isEpisodeSubmitting}
+                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
+                              title={t.input.downloadEpisodeTitle(ep.number)}
+                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
+                            >
+                              <UiIcon name="download" size={12} />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               {previewOptionsFooter}
             </div>

@@ -91,6 +91,14 @@ export interface CardColors {
   glow: string;
 }
 
+export interface ProbedEpisode {
+  number: string;
+  label: string;
+  lecteurId: string;
+  iframeUrl: string;
+  streamUrl?: string | null;
+}
+
 export interface ProbedMedia {
   url: string;
   title: string;
@@ -106,6 +114,7 @@ export interface ProbedMedia {
   audioSizes?: Record<string, number>;
   referer?: string | null;
   customFilename?: string | null;
+  episodes?: ProbedEpisode[];
 }
 
 export interface ProbePartial {

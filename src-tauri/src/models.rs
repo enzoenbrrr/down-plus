@@ -37,6 +37,17 @@ pub struct CardColors {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProbedEpisode {
+    pub number: String,
+    pub label: String,
+    pub lecteur_id: String,
+    pub iframe_url: String,
+    #[serde(default)]
+    pub stream_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProbedMedia {
     pub url: String,
     pub title: String,
@@ -61,6 +72,8 @@ pub struct ProbedMedia {
     pub referer: Option<String>,
     #[serde(default)]
     pub custom_filename: Option<String>,
+    #[serde(default)]
+    pub episodes: Vec<ProbedEpisode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
