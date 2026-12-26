@@ -2389,7 +2389,6 @@ export const InputBar = memo(function InputBar({
                       const isSelected = selectedEpisodeIds.has(ep.lecteurId);
                       const isQueued = queuedEpisodeIds.has(ep.lecteurId);
                       const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
-                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
                       const epDuration = formatDuration(ep.durationSecs ?? null, lang);
                       const epBytes = resolveEpisodeEstimatedBytes(
                         ep,
@@ -2413,6 +2412,7 @@ export const InputBar = memo(function InputBar({
                             tabIndex={showPreview ? 0 : -1}
                             disabled={isDisabled}
                             aria-pressed={isSelected}
+                            aria-label={t.input.episodeLabel(ep.number)}
                             onClick={() => toggleEpisodeSelection(ep.lecteurId)}
                           >
                             <span
@@ -2424,40 +2424,37 @@ export const InputBar = memo(function InputBar({
                             <span className="kino-episode-badge">
                               {formatEpisodeBadge(ep.number)}
                             </span>
-                            <span className="kino-episode-name" title={displayLabel}>
-                              {displayLabel}
+
+                            <span className="kino-episode-meta">
+                              {isMetaLoading ? (
+                                <>
+                                  <span
+                                    className="kino-skeleton kino-skeleton-ep-dur"
+                                    aria-hidden="true"
+                                  />
+                                  <span
+                                    className="kino-skeleton kino-skeleton-ep-size"
+                                    aria-hidden="true"
+                                  />
+                                </>
+                              ) : (
+                                <>
+                                  {epDuration && (
+                                    <span className="kino-episode-meta-item kino-field-reveal">
+                                      <UiIcon name="clock" size={11} />
+                                      <span>{epDuration}</span>
+                                    </span>
+                                  )}
+                                  {epSizeLabel && (
+                                    <span className="kino-episode-meta-item kino-field-reveal">
+                                      <UiIcon name="disk" size={10.5} />
+                                      <span>{epSizeLabel}</span>
+                                    </span>
+                                  )}
+                                </>
+                              )}
                             </span>
                           </button>
-
-                          <div className="kino-episode-meta">
-                            {isMetaLoading ? (
-                              <>
-                                <span
-                                  className="kino-skeleton kino-skeleton-ep-dur"
-                                  aria-hidden="true"
-                                />
-                                <span
-                                  className="kino-skeleton kino-skeleton-ep-size"
-                                  aria-hidden="true"
-                                />
-                              </>
-                            ) : (
-                              <>
-                                {epDuration && (
-                                  <span className="kino-episode-meta-item kino-field-reveal">
-                                    <UiIcon name="clock" size={10.5} />
-                                    <span>{epDuration}</span>
-                                  </span>
-                                )}
-                                {epSizeLabel && (
-                                  <span className="kino-episode-meta-item kino-field-reveal">
-                                    <UiIcon name="disk" size={10} />
-                                    <span>{epSizeLabel}</span>
-                                  </span>
-                                )}
-                              </>
-                            )}
-                          </div>
 
                           {isQueued ? (
                             <span className="kino-episode-queued-pill">

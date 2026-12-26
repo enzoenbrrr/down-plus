@@ -1493,33 +1493,22 @@
     color: var(--kino-accent);
   }
 
-  .kino-episode-name {
-    font-family: var(--font-ui);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--kino-text-card-title);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-inline-size: 0;
-  }
-
   .kino-episode-meta {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
+    gap: 12px;
+    margin-inline-start: 4px;
     flex-shrink: 0;
-    margin-inline-end: 2px;
   }
 
   .kino-episode-meta-item {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     font-family: var(--font-ui);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 500;
-    color: var(--kino-text-muted);
+    color: rgb(255 255 255 / 0.68);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
