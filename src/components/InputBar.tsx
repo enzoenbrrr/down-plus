@@ -37,7 +37,12 @@ import {
   formatFpsLabel,
   formatQualityLabel,
 } from "../utils/formatters";
-import { isTauriRuntime, probeMedia, subscribeProbePartial } from "../utils/tauriBridge";
+import {
+  isTauriRuntime,
+  probeMedia,
+  subscribeProbeEpisodeMeta,
+  subscribeProbePartial,
+} from "../utils/tauriBridge";
 import { Liquid } from "liquid-gooey";
 import { LiquidGlassGroup } from "./LiquidGlassGroup";
 import { SourceBadge } from "./SourceBadge";
@@ -464,12 +469,16 @@ function getInitialBrowserDemoPreview(): {
         audioSizes: { default: 32_000_000 },
         referer: "https://sharecloudy.com/",
         customFilename: "Stranger Things — Saison 5",
-        episodes: Array.from({ length: 8 }, (_, i) => ({
-          number: String(i + 1),
-          label: i === 0 ? "Chapitre Un : La Mission" : "",
-          lecteurId: `demo-ep-${i + 1}`,
-          iframeUrl: `https://sharecloudy.com/iframe/demo-ep-${i + 1}`,
-        })),
+        episodes: [
+          { number: "1", label: "Chapitre Un : La Mission", lecteurId: "demo-ep-1", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-1", durationSecs: 2958, estimatedBytes: 642_400_000, metaProbed: true },
+          { number: "2", label: "", lecteurId: "demo-ep-2", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-2", durationSecs: 3245, estimatedBytes: 718_900_000, metaProbed: true },
+          { number: "3", label: "", lecteurId: "demo-ep-3", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-3", durationSecs: 2802, estimatedBytes: 598_100_000, metaProbed: true },
+          { number: "4", label: "", lecteurId: "demo-ep-4", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-4", durationSecs: 3720, estimatedBytes: 834_500_000, metaProbed: true },
+          { number: "5", label: "", lecteurId: "demo-ep-5", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-5", durationSecs: 3090, estimatedBytes: 675_200_000, metaProbed: true },
+          { number: "6", label: "", lecteurId: "demo-ep-6", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-6", durationSecs: 2910, estimatedBytes: 631_000_000, metaProbed: true },
+          { number: "7", label: "", lecteurId: "demo-ep-7", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-7", durationSecs: 3480, estimatedBytes: 769_400_000, metaProbed: true },
+          { number: "8", label: "", lecteurId: "demo-ep-8", iframeUrl: "https://sharecloudy.com/iframe/demo-ep-8", durationSecs: 4512, estimatedBytes: 1_048_000_000, metaProbed: true },
+        ],
       },
     };
   }
@@ -588,6 +597,50 @@ function resolvePreviewEstimatedBytes(
     }
   }
   return baseBytes ?? null;
+}
+
+function resolveEpisodeEstimatedBytes(
+  ep: ProbedEpisode,
+  probed: ProbedMedia | null,
+  mode: MediaMode,
+  activeQuality: string,
+  activeFps: string,
+  format: string,
+  audioBitrate: string
+): number | null {
+  if (mode === "audio") {
+    const dur = ep.durationSecs;
+    if (!dur || !Number.isFinite(dur) || dur <= 0) return null;
+    const fmtUpper = format.toUpperCase();
+    if (fmtUpper === "WAV") return Math.round((dur * 1_411_200) / 8);
+    if (fmtUpper === "FLAC") return Math.round((dur * 950_000) / 8);
+    const kbpsMatch = audioBitrate.match(/(\d+)/);
+    const kbps = kbpsMatch ? Number(kbpsMatch[1]) : 192;
+    return Math.round((dur * kbps * 1000) / 8);
+  }
+
+  const baseBytes = ep.estimatedBytes;
+  if (!baseBytes || !Number.isFinite(baseBytes) || baseBytes <= 0) return null;
+
+  const maxQ = probed?.maxQuality;
+  const effQ = activeQuality === "Max" ? maxQ : activeQuality;
+  const effF =
+    activeFps === "Max"
+      ? (effQ && probed?.fpsByQuality[effQ]?.[0]) || probed?.maxFps
+      : activeFps;
+
+  const baseH = maxQ ? getQualityRank(maxQ) : 0;
+  const targetH = effQ ? getQualityRank(effQ) : 0;
+  const resFactor = baseH > 0 && targetH > 0 && targetH < baseH ? Math.pow(targetH / baseH, 1.35) : 1;
+
+  const nativeMaxF = getFpsRank(probed?.maxFps || "") || 30;
+  const chosenF = getFpsRank(effF || "") || nativeMaxF;
+  const fpsFactor = chosenF < nativeMaxF && nativeMaxF > 0 ? 0.65 + 0.35 * (chosenF / nativeMaxF) : 1;
+
+  if (resFactor === 1 && fpsFactor === 1) return baseBytes;
+  const audioEst = ep.durationSecs ? Math.round((ep.durationSecs * 128_000) / 8) : 0;
+  const videoPart = Math.max(0, baseBytes - audioEst);
+  return Math.round(videoPart * resFactor * fpsFactor + audioEst);
 }
 
 const recentProbeCache = new Map<string, { data: ProbedMedia; cachedAt: number }>();
@@ -719,6 +772,59 @@ export const InputBar = memo(function InputBar({
           aspectRatio: ev.aspectRatio ?? prev.aspectRatio,
           referer: ev.referer ?? prev.referer,
         };
+      });
+    }).then((fn) => {
+      if (!mounted) {
+        fn();
+        return;
+      }
+      cleanup = fn;
+    });
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, []);
+
+  // Subscribe to progressive per-episode duration & size events for Sharecloudy series
+  useEffect(() => {
+    let mounted = true;
+    let cleanup: (() => void) | null = null;
+    subscribeProbeEpisodeMeta((ev) => {
+      if (!mounted) return;
+      const patchEpisodes = (list?: ProbedEpisode[]) => {
+        if (!list || list.length === 0) return list;
+        let changed = false;
+        const next = list.map((ep) => {
+          if (ep.lecteurId !== ev.lecteurId) return ep;
+          changed = true;
+          return {
+            ...ep,
+            durationSecs: ev.durationSecs ?? ep.durationSecs ?? null,
+            estimatedBytes: ev.estimatedBytes ?? ep.estimatedBytes ?? null,
+            streamUrl: ev.streamUrl ?? ep.streamUrl ?? null,
+            metaProbed: ev.done || ep.metaProbed,
+          };
+        });
+        return changed ? next : list;
+      };
+
+      const cached = recentProbeCache.get(ev.url);
+      if (cached && cached.data.episodes?.length) {
+        const updatedEps = patchEpisodes(cached.data.episodes);
+        if (updatedEps && updatedEps !== cached.data.episodes) {
+          recentProbeCache.set(ev.url, {
+            data: { ...cached.data, episodes: updatedEps },
+            cachedAt: cached.cachedAt,
+          });
+        }
+      }
+
+      setProbed((prev) => {
+        if (!prev || prev.url !== ev.url || !prev.episodes?.length) return prev;
+        const updatedEps = patchEpisodes(prev.episodes);
+        if (!updatedEps || updatedEps === prev.episodes) return prev;
+        return { ...prev, episodes: updatedEps };
       });
     }).then((fn) => {
       if (!mounted) {
@@ -1239,6 +1345,29 @@ export const InputBar = memo(function InputBar({
     const epTitleSuffix = ep.label ? ep.label : t.input.episodeLabel(ep.number);
     const fullTitle = `${media.title} — ${epTitleSuffix}`;
     const customFilename = `${media.customFilename || media.title} - ${epBadge}`;
+    const epBytes = resolveEpisodeEstimatedBytes(
+      ep,
+      media,
+      mode,
+      activeQuality,
+      activeFps,
+      format,
+      audioBitrate
+    );
+    const epVideoSizes: Record<string, number> = {};
+    if (ep.estimatedBytes) {
+      epVideoSizes.Max = ep.estimatedBytes;
+      if (media.maxQuality) {
+        epVideoSizes[media.maxQuality] = ep.estimatedBytes;
+        if (media.maxFps) {
+          epVideoSizes[`${media.maxQuality}|${media.maxFps}`] = ep.estimatedBytes;
+        }
+      }
+    }
+    if (epBytes && mode === "video") {
+      epVideoSizes[finalQuality] = epBytes;
+      epVideoSizes[`${finalQuality}|${finalFps}`] = epBytes;
+    }
 
     return {
       url: ep.iframeUrl,
@@ -1252,6 +1381,11 @@ export const InputBar = memo(function InputBar({
         title: fullTitle,
         customFilename,
         referer: media.referer || "https://sharecloudy.com/",
+        meta: {
+          ...media.meta,
+          durationSecs: ep.durationSecs ?? media.meta.durationSecs,
+        },
+        videoSizes: Object.keys(epVideoSizes).length > 0 ? epVideoSizes : media.videoSizes,
         episodes: [],
       },
     };
@@ -1989,87 +2123,6 @@ export const InputBar = memo(function InputBar({
                 </div>
               </div>
 
-              {isSeriesPreview && (
-                <div className="kino-episodes-section">
-                  <div className="kino-episodes-head">
-                    <span className="kino-episodes-count">
-                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
-                    </span>
-                    <button
-                      type="button"
-                      className="kino-episodes-toggle"
-                      tabIndex={showPreview ? 0 : -1}
-                      disabled={isDisabled}
-                      onClick={toggleSelectAllEpisodes}
-                    >
-                      {selectedEpisodesCount === activeEpisodes.length
-                        ? t.input.deselectAllEpisodes
-                        : t.input.selectAllEpisodes}
-                    </button>
-                  </div>
-
-                  <ul
-                    className="kino-episodes-list kino-scroll"
-                    data-lenis-prevent
-                    aria-label={t.input.episodesListAria}
-                  >
-                    {activeEpisodes.map((ep) => {
-                      const isSelected = selectedEpisodeIds.has(ep.lecteurId);
-                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
-                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
-                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
-                      return (
-                        <li
-                          key={ep.lecteurId}
-                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
-                        >
-                          <button
-                            type="button"
-                            className="kino-episode-select-btn"
-                            tabIndex={showPreview ? 0 : -1}
-                            disabled={isDisabled}
-                            aria-pressed={isSelected}
-                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
-                          >
-                            <span
-                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
-                              aria-hidden="true"
-                            >
-                              {isSelected && <UiIcon name="check" size={10} />}
-                            </span>
-                            <span className="kino-episode-badge">
-                              {formatEpisodeBadge(ep.number)}
-                            </span>
-                            <span className="kino-episode-name" title={displayLabel}>
-                              {displayLabel}
-                            </span>
-                          </button>
-
-                          {isQueued ? (
-                            <span className="kino-episode-queued-pill">
-                              <UiIcon name="check" size={10} />
-                              <span>{t.input.episodeQueuedLabel}</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="kino-episode-dl-btn"
-                              tabIndex={showPreview ? 0 : -1}
-                              disabled={isDisabled || isEpisodeSubmitting}
-                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
-                              title={t.input.downloadEpisodeTitle(ep.number)}
-                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
-                            >
-                              <UiIcon name="download" size={12} />
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
               {previewOptionsFooter}
             </div>
           )}
@@ -2198,87 +2251,6 @@ export const InputBar = memo(function InputBar({
                 </div>
               </div>
 
-              {isSeriesPreview && (
-                <div className="kino-episodes-section">
-                  <div className="kino-episodes-head">
-                    <span className="kino-episodes-count">
-                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
-                    </span>
-                    <button
-                      type="button"
-                      className="kino-episodes-toggle"
-                      tabIndex={showPreview ? 0 : -1}
-                      disabled={isDisabled}
-                      onClick={toggleSelectAllEpisodes}
-                    >
-                      {selectedEpisodesCount === activeEpisodes.length
-                        ? t.input.deselectAllEpisodes
-                        : t.input.selectAllEpisodes}
-                    </button>
-                  </div>
-
-                  <ul
-                    className="kino-episodes-list kino-scroll"
-                    data-lenis-prevent
-                    aria-label={t.input.episodesListAria}
-                  >
-                    {activeEpisodes.map((ep) => {
-                      const isSelected = selectedEpisodeIds.has(ep.lecteurId);
-                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
-                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
-                      const displayLabel = ep.label || t.input.episodeLabel(ep.number);
-                      return (
-                        <li
-                          key={ep.lecteurId}
-                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
-                        >
-                          <button
-                            type="button"
-                            className="kino-episode-select-btn"
-                            tabIndex={showPreview ? 0 : -1}
-                            disabled={isDisabled}
-                            aria-pressed={isSelected}
-                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
-                          >
-                            <span
-                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
-                              aria-hidden="true"
-                            >
-                              {isSelected && <UiIcon name="check" size={10} />}
-                            </span>
-                            <span className="kino-episode-badge">
-                              {formatEpisodeBadge(ep.number)}
-                            </span>
-                            <span className="kino-episode-name" title={displayLabel}>
-                              {displayLabel}
-                            </span>
-                          </button>
-
-                          {isQueued ? (
-                            <span className="kino-episode-queued-pill">
-                              <UiIcon name="check" size={10} />
-                              <span>{t.input.episodeQueuedLabel}</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="kino-episode-dl-btn"
-                              tabIndex={showPreview ? 0 : -1}
-                              disabled={isDisabled || isEpisodeSubmitting}
-                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
-                              title={t.input.downloadEpisodeTitle(ep.number)}
-                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
-                            >
-                              <UiIcon name="download" size={12} />
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
               {previewOptionsFooter}
             </div>
           )}
@@ -2348,23 +2320,23 @@ export const InputBar = memo(function InputBar({
                       </span>
                     )}
 
-                    {previewDuration ? (
+                    {!isSeriesPreview && (previewDuration ? (
                       <span className="kino-preview-meta-item kino-field-reveal">
                         <UiIcon name="clock" size={12} />
                         <span>{previewDuration}</span>
                       </span>
                     ) : activeUrlPreview.probing ? (
                       <span className="kino-skeleton kino-skeleton-meta-sm" aria-hidden="true" />
-                    ) : null}
+                    ) : null)}
 
-                    {previewSizeLabel ? (
+                    {!isSeriesPreview && (previewSizeLabel ? (
                       <span className="kino-preview-meta-item kino-field-reveal">
                         <UiIcon name="disk" size={11} />
                         <span>{previewSizeLabel}</span>
                       </span>
                     ) : activeUrlPreview.probing ? (
                       <span className="kino-skeleton kino-skeleton-meta-md" aria-hidden="true" />
-                    ) : null}
+                    ) : null)}
 
                     {activeUrlPreview.uploader ? (
                       <span
@@ -2418,6 +2390,18 @@ export const InputBar = memo(function InputBar({
                       const isQueued = queuedEpisodeIds.has(ep.lecteurId);
                       const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
                       const displayLabel = ep.label || t.input.episodeLabel(ep.number);
+                      const epDuration = formatDuration(ep.durationSecs ?? null, lang);
+                      const epBytes = resolveEpisodeEstimatedBytes(
+                        ep,
+                        probed && activeUrlPreview.url === probed.url ? probed : null,
+                        mode,
+                        activeQuality,
+                        activeFps,
+                        format,
+                        audioBitrate
+                      );
+                      const epSizeLabel = formatFileSize(epBytes, lang);
+                      const isMetaLoading = !ep.metaProbed && !epDuration && !epSizeLabel;
                       return (
                         <li
                           key={ep.lecteurId}
@@ -2444,6 +2428,36 @@ export const InputBar = memo(function InputBar({
                               {displayLabel}
                             </span>
                           </button>
+
+                          <div className="kino-episode-meta">
+                            {isMetaLoading ? (
+                              <>
+                                <span
+                                  className="kino-skeleton kino-skeleton-ep-dur"
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className="kino-skeleton kino-skeleton-ep-size"
+                                  aria-hidden="true"
+                                />
+                              </>
+                            ) : (
+                              <>
+                                {epDuration && (
+                                  <span className="kino-episode-meta-item kino-field-reveal">
+                                    <UiIcon name="clock" size={10.5} />
+                                    <span>{epDuration}</span>
+                                  </span>
+                                )}
+                                {epSizeLabel && (
+                                  <span className="kino-episode-meta-item kino-field-reveal">
+                                    <UiIcon name="disk" size={10} />
+                                    <span>{epSizeLabel}</span>
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
 
                           {isQueued ? (
                             <span className="kino-episode-queued-pill">

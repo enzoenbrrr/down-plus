@@ -1504,6 +1504,42 @@
     min-inline-size: 0;
   }
 
+  .kino-episode-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    flex-shrink: 0;
+    margin-inline-end: 2px;
+  }
+
+  .kino-episode-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--kino-text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kino-episode-meta-item .ui-icon {
+    opacity: 0.72;
+  }
+
+  .kino-skeleton-ep-dur {
+    inline-size: 42px;
+    block-size: 10px;
+    border-radius: 4px;
+  }
+
+  .kino-skeleton-ep-size {
+    inline-size: 52px;
+    block-size: 10px;
+    border-radius: 4px;
+  }
+
   .kino-episode-dl-btn {
     inline-size: 26px;
     block-size: 26px;

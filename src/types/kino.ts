@@ -97,6 +97,18 @@ export interface ProbedEpisode {
   lecteurId: string;
   iframeUrl: string;
   streamUrl?: string | null;
+  durationSecs?: number | null;
+  estimatedBytes?: number | null;
+  metaProbed?: boolean;
+}
+
+export interface ProbeEpisodeMeta {
+  url: string;
+  lecteurId: string;
+  durationSecs?: number | null;
+  estimatedBytes?: number | null;
+  streamUrl?: string | null;
+  done: boolean;
 }
 
 export interface ProbedMedia {

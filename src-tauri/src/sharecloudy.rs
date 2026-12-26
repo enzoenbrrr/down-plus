@@ -1,11 +1,16 @@
 use crate::colors::extract_card_colors_from_url;
 use crate::downloader::{probe_hls_manifest_size, probe_hls_via_ffprobe_with_referer};
-use crate::models::{MediaMeta, ProbePartialEvent, ProbedEpisode, ProbedMedia};
+use crate::models::{MediaMeta, ProbeEpisodeMetaEvent, ProbePartialEvent, ProbedEpisode, ProbedMedia};
 use crate::tools::shared_browser_client;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+
+/// Generation counter to cancel stale background episode-metadata probes when a new URL is probed.
+static SERIES_PROBE_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Matches direct Sharecloudy iframe URLs (`https://sharecloudy.com/iframe/<lecteur>`).
 pub fn is_sharecloudy_iframe_url(raw_url: &str) -> bool {
@@ -249,7 +254,7 @@ pub async fn extract_sharecloudy_media(
         let iframe_referer = origin.as_deref().map(|o| format!("{o}/"));
 
         // In parallel: extract 2-color card palette from poster and probe the first episode's
-        // Sharecloudy iframe so quality/FPS options reflect the series' real stream specs.
+        // Sharecloudy iframe so quality/FPS/duration/size reflect the episode's real stream specs.
         let (card_colors, first_probe) = tokio::join!(
             async {
                 match parsed_meta.poster_url.as_deref() {
@@ -264,7 +269,7 @@ pub async fn extract_sharecloudy_media(
                         .ok()?;
                 let (hls_probe, (m3u8_dur, m3u8_bytes)) = tokio::join!(
                     probe_hls_via_ffprobe_with_referer(ffmpeg_path, &m3u8_url, Some(&referer)),
-                    probe_hls_manifest_size(&m3u8_url, Some(&referer), parsed_meta.duration_secs)
+                    probe_hls_manifest_size(&m3u8_url, Some(&referer), None)
                 );
                 Some((m3u8_url, iframe_label, hls_probe, m3u8_dur, m3u8_bytes))
             }
@@ -276,23 +281,26 @@ pub async fn extract_sharecloudy_media(
         let mut fps_by_quality = HashMap::new();
         let mut video_sizes = HashMap::new();
 
+        episodes[0].meta_probed = true;
         if let Some((m3u8_url, iframe_label, hls_probe, m3u8_dur, m3u8_bytes)) = first_probe {
+            let ep0_dur = m3u8_dur.or_else(|| hls_probe.as_ref().and_then(|p| p.duration));
+            let ep0_bytes =
+                m3u8_bytes.or_else(|| hls_probe.as_ref().and_then(|p| p.estimated_bytes));
             episodes[0].stream_url = Some(m3u8_url);
+            episodes[0].duration_secs = ep0_dur;
+            episodes[0].estimated_bytes = ep0_bytes;
+
             detected_quality = hls_probe
                 .as_ref()
                 .and_then(|p| p.quality.clone())
                 .or(iframe_label);
             detected_fps = hls_probe.as_ref().and_then(|p| p.fps.clone());
-            final_duration = final_duration
-                .or_else(|| hls_probe.as_ref().and_then(|p| p.duration))
-                .or(m3u8_dur);
+            final_duration = final_duration.or(ep0_dur);
 
             if let (Some(ref q), Some(ref f)) = (&detected_quality, &detected_fps) {
                 fps_by_quality.insert(q.clone(), vec![f.clone()]);
             }
-            if let Some(est_bytes) =
-                m3u8_bytes.or_else(|| hls_probe.as_ref().and_then(|p| p.estimated_bytes))
-            {
+            if let Some(est_bytes) = ep0_bytes {
                 video_sizes.insert("Max".to_string(), est_bytes);
                 if let Some(ref q) = detected_quality {
                     video_sizes.insert(q.clone(), est_bytes);
@@ -300,6 +308,95 @@ pub async fn extract_sharecloudy_media(
                         video_sizes.insert(format!("{q}|{f}"), est_bytes);
                     }
                 }
+            }
+        }
+
+        // Probe the remaining episodes' independent duration & size progressively in the
+        // background (4 concurrent lightweight HTTP manifest probes) so the episode list
+        // renders immediately and each row fills in live as soon as its manifest resolves.
+        if let Some(app_handle) = app {
+            if episodes.len() > 1 {
+                let probe_gen = SERIES_PROBE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+                let bg_app = app_handle.clone();
+                let bg_page_url = page_url.to_string();
+                let bg_iframe_ref = iframe_referer.clone();
+                let bg_hls_ref = referer.clone();
+                let remaining: Vec<(String, String)> = episodes[1..]
+                    .iter()
+                    .map(|ep| (ep.lecteur_id.clone(), ep.iframe_url.clone()))
+                    .collect();
+
+                tokio::spawn(async move {
+                    let sem = Arc::new(tokio::sync::Semaphore::new(4));
+                    let mut handles = Vec::with_capacity(remaining.len());
+
+                    for (lecteur_id, iframe_url) in remaining {
+                        if SERIES_PROBE_GEN.load(Ordering::SeqCst) != probe_gen {
+                            break;
+                        }
+                        let Ok(permit) = Arc::clone(&sem).acquire_owned().await else {
+                            break;
+                        };
+                        if SERIES_PROBE_GEN.load(Ordering::SeqCst) != probe_gen {
+                            drop(permit);
+                            break;
+                        }
+
+                        let app_c = bg_app.clone();
+                        let page_url_c = bg_page_url.clone();
+                        let iframe_ref_c = bg_iframe_ref.clone();
+                        let hls_ref_c = bg_hls_ref.clone();
+
+                        handles.push(tokio::spawn(async move {
+                            let _permit = permit;
+                            if SERIES_PROBE_GEN.load(Ordering::SeqCst) != probe_gen {
+                                return;
+                            }
+                            let (dur, bytes, stream_url) = match resolve_sharecloudy_iframe_stream(
+                                &iframe_url,
+                                iframe_ref_c.as_deref(),
+                            )
+                            .await
+                            {
+                                Ok((m3u8_url, _)) => {
+                                    if SERIES_PROBE_GEN.load(Ordering::SeqCst) != probe_gen {
+                                        return;
+                                    }
+                                    let (d, b) = probe_hls_manifest_size(
+                                        &m3u8_url,
+                                        Some(&hls_ref_c),
+                                        None,
+                                    )
+                                    .await;
+                                    (d, b, Some(m3u8_url))
+                                }
+                                Err(_) => (None, None, None),
+                            };
+
+                            if SERIES_PROBE_GEN.load(Ordering::SeqCst) == probe_gen {
+                                let _ = app_c.emit(
+                                    "probe-episode-meta",
+                                    &ProbeEpisodeMetaEvent {
+                                        url: page_url_c,
+                                        lecteur_id,
+                                        duration_secs: dur,
+                                        estimated_bytes: bytes,
+                                        stream_url,
+                                        done: true,
+                                    },
+                                );
+                            }
+                        }));
+                    }
+
+                    for h in handles {
+                        let _ = h.await;
+                    }
+                });
+            }
+        } else {
+            for ep in episodes.iter_mut().skip(1) {
+                ep.meta_probed = true;
             }
         }
 
@@ -525,6 +622,9 @@ pub fn find_sharecloudy_episodes(html: &str) -> Vec<ProbedEpisode> {
                 lecteur_id: lecteur,
                 iframe_url,
                 stream_url: None,
+                duration_secs: None,
+                estimated_bytes: None,
+                meta_probed: false,
             },
         ));
     }

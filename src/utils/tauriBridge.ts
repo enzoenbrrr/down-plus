@@ -11,6 +11,7 @@ import {
   type DownloadItem,
   type DownloadRequest,
   type LocalMediaInfo,
+  type ProbeEpisodeMeta,
   type ProbePartial,
   type ProbedMedia,
   type ToolsStatus,
@@ -397,6 +398,18 @@ export async function subscribeProbePartial(
     };
   }
   const unlisten = await listen<ProbePartial>("probe-partial", (ev) => onPartial(ev.payload));
+  return () => unlisten();
+}
+
+export async function subscribeProbeEpisodeMeta(
+  onMeta: (ev: ProbeEpisodeMeta) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const unlisten = await listen<ProbeEpisodeMeta>("probe-episode-meta", (ev) =>
+    onMeta(ev.payload)
+  );
   return () => unlisten();
 }
 

@@ -44,6 +44,23 @@ pub struct ProbedEpisode {
     pub iframe_url: String,
     #[serde(default)]
     pub stream_url: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub estimated_bytes: Option<u64>,
+    #[serde(default)]
+    pub meta_probed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeEpisodeMetaEvent {
+    pub url: String,
+    pub lecteur_id: String,
+    pub duration_secs: Option<f64>,
+    pub estimated_bytes: Option<u64>,
+    pub stream_url: Option<String>,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
