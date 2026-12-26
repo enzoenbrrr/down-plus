@@ -192,36 +192,113 @@ async fn open_media_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("Impossible d'ouvrir le fichier : {e}"))
 }
 
+fn resolve_reveal_directory(
+    target: &std::path::Path,
+    fallback_dir: Option<&str>,
+    configured_output_dir: &str,
+) -> PathBuf {
+    if target.is_dir() {
+        return target.to_path_buf();
+    }
+    if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+        return parent.to_path_buf();
+    }
+    if let Some(fb) = fallback_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        let fb_path = PathBuf::from(fb);
+        if fb_path.is_dir() {
+            return fb_path;
+        }
+    }
+    let configured = configured_output_dir.trim();
+    if !configured.is_empty() {
+        let cfg_path = PathBuf::from(configured);
+        if cfg_path.is_dir() {
+            return cfg_path;
+        }
+    }
+    if let Some(fb) = fallback_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(fb);
+    }
+    if !configured.is_empty() {
+        return PathBuf::from(configured);
+    }
+    PathBuf::from(storage::default_downloads_dir())
+}
+
+#[cfg(windows)]
+fn normalize_windows_explorer_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+}
+
 #[tauri::command]
-async fn reveal_in_folder(path: String, fallback_dir: Option<String>) -> Result<(), String> {
-    let target = PathBuf::from(&path);
+async fn reveal_in_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    fallback_dir: Option<String>,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let target = PathBuf::from(path.trim());
+    let configured_output_dir = state.settings.read().await.output_dir.clone();
+
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+
         if target.is_file() {
-            std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{}", target.display()))
-                .spawn()
-                .map_err(|e| format!("Impossible d'ouvrir l'Explorateur : {e}"))?;
-            return Ok(());
+            let file_for_reveal = target.clone();
+            let reveal_res = tokio::task::spawn_blocking(move || {
+                tauri_plugin_opener::reveal_item_in_dir(&file_for_reveal)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|res| res.map_err(|e| e.to_string()));
+
+            if reveal_res.is_ok() {
+                return Ok(());
+            }
+
+            // Fallback: invoke explorer.exe with raw_arg so quotes wrap ONLY the path
+            // (`/select,"C:\path\file.mp4"`). Using `.arg("/select,...")` wraps the
+            // entire flag+path in quotes when spaces exist, which makes Explorer fail
+            // and fall back to opening the user's Documents folder.
+            let clean = normalize_windows_explorer_path(&target);
+            if !clean.contains(',')
+                && std::process::Command::new("explorer.exe")
+                    .raw_arg(format!("/select,\"{clean}\""))
+                    .spawn()
+                    .is_ok()
+            {
+                return Ok(());
+            }
+
+            if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+                let parent_clean = normalize_windows_explorer_path(parent);
+                if app.opener().open_path(&parent_clean, None::<&str>).is_ok() {
+                    return Ok(());
+                }
+            }
+            return Err(format!(
+                "Impossible d'ouvrir l'Explorateur : {}",
+                reveal_res.unwrap_err()
+            ));
         }
-        let dir = if target.is_dir() {
-            target
-        } else if let Some(fb) = fallback_dir.filter(|s| !s.trim().is_empty()) {
-            PathBuf::from(fb)
-        } else {
-            target
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(storage::default_downloads_dir()))
-        };
+
+        let dir = resolve_reveal_directory(&target, fallback_dir.as_deref(), &configured_output_dir);
         if !dir.exists() {
             let _ = std::fs::create_dir_all(&dir);
         }
         if !dir.is_dir() {
             return Err("Le dossier est introuvable sur le disque.".to_string());
         }
+        let dir_clean = normalize_windows_explorer_path(&dir);
+        if app.opener().open_path(&dir_clean, None::<&str>).is_ok() {
+            return Ok(());
+        }
         std::process::Command::new("explorer.exe")
-            .arg(dir)
+            .raw_arg(format!("\"{dir_clean}\""))
             .spawn()
             .map_err(|e| format!("Impossible d'ouvrir le dossier : {e}"))?;
         return Ok(());
@@ -229,7 +306,16 @@ async fn reveal_in_folder(path: String, fallback_dir: Option<String>) -> Result<
 
     #[cfg(not(windows))]
     {
-        let _ = (target, fallback_dir);
+        if target.is_file() {
+            app.opener()
+                .reveal_item_in_dir(&target)
+                .map_err(|e| format!("Impossible d'ouvrir le dossier : {e}"))?;
+            return Ok(());
+        }
+        let dir = resolve_reveal_directory(&target, fallback_dir.as_deref(), &configured_output_dir);
+        app.opener()
+            .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+            .map_err(|e| format!("Impossible d'ouvrir le dossier : {e}"))?;
         Ok(())
     }
 }
@@ -297,4 +383,63 @@ pub fn run() {
             downloads_for_exit.shutdown_all_blocking();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use uuid::Uuid;
+
+    #[test]
+    fn resolve_reveal_directory_prefers_existing_parent_and_configured_dir() {
+        let root = std::env::temp_dir().join(format!("downplus-reveal-{}", Uuid::new_v4()));
+        let custom_dir = root.join("Mes Videos Perso");
+        let fallback_dir = root.join("Autre Dossier");
+        fs::create_dir_all(&custom_dir).unwrap();
+        fs::create_dir_all(&fallback_dir).unwrap();
+
+        // Missing file inside an existing custom directory -> opens that custom directory
+        let missing_file = custom_dir.join("Film Complet (1080p).mp4");
+        assert_eq!(
+            resolve_reveal_directory(
+                &missing_file,
+                Some(&fallback_dir.to_string_lossy()),
+                &fallback_dir.to_string_lossy()
+            ),
+            custom_dir
+        );
+
+        // Missing path with missing parent -> uses existing fallback_dir
+        let gone_file = root.join("Deleted Folder").join("video.mp4");
+        assert_eq!(
+            resolve_reveal_directory(
+                &gone_file,
+                Some(&fallback_dir.to_string_lossy()),
+                &custom_dir.to_string_lossy()
+            ),
+            fallback_dir
+        );
+
+        // Missing path and missing fallback -> uses configured Settings output_dir
+        assert_eq!(
+            resolve_reveal_directory(
+                &gone_file,
+                Some(&root.join("NoSuchDir").to_string_lossy()),
+                &custom_dir.to_string_lossy()
+            ),
+            custom_dir
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_windows_explorer_path_strips_verbatim_and_fixes_slashes() {
+        assert_eq!(
+            normalize_windows_explorer_path(std::path::Path::new(r"\\?\D:\Mes Vidéos/Film 1.mp4")),
+            r"D:\Mes Vidéos\Film 1.mp4"
+        );
+    }
 }
