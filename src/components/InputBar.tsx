@@ -327,8 +327,9 @@ function humanizeLinkError(
 
 function formatEpisodeBadge(num: string): string {
   const trimmed = num.trim();
-  if (/^\d+$/.test(trimmed)) {
-    return `E${trimmed.padStart(2, "0")}`;
+  const digits = trimmed.replace(/^(?:ep\.?|e)\s*/i, "");
+  if (/^\d+$/.test(digits)) {
+    return `EP${digits.padStart(2, "0")}`;
   }
   return trimmed.toUpperCase() || "EP";
 }
@@ -1342,8 +1343,7 @@ export const InputBar = memo(function InputBar({
     finalFps: string
   ): DownloadRequest {
     const epBadge = formatEpisodeBadge(ep.number);
-    const epTitleSuffix = ep.label ? ep.label : t.input.episodeLabel(ep.number);
-    const fullTitle = `${media.title} — ${epTitleSuffix}`;
+    const fullTitle = `${media.title} - ${epBadge}`;
     const customFilename = `${media.customFilename || media.title} - ${epBadge}`;
     const epBytes = resolveEpisodeEstimatedBytes(
       ep,
