@@ -25,6 +25,9 @@ pub fn http_range_client() -> &'static reqwest::Client {
         headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
         reqwest::Client::builder()
             .default_headers(headers)
+            // Independent HTTP/1.1 TCP sockets (aria2c-style): avoids single-connection HTTP/2
+            // multiplexing stalls and GOAWAY/RST_STREAM bursts on YouTube googlevideo.com.
+            .http1_only()
             .pool_max_idle_per_host(32)
             .pool_idle_timeout(Duration::from_secs(45))
             .tcp_nodelay(true)
@@ -32,6 +35,34 @@ pub fn http_range_client() -> &'static reqwest::Client {
             .build()
             .expect("failed to build HTTP Range client")
     })
+}
+
+fn is_googlevideo_url(url: &str) -> bool {
+    url.to_ascii_lowercase().contains("googlevideo.com")
+}
+
+fn extract_clen_from_url(url: &str) -> Option<u64> {
+    let query = url.split_once('?')?.1;
+    for pair in query.split('&') {
+        if let Some(val) = pair.strip_prefix("clen=") {
+            if let Ok(n) = val.parse::<u64>() {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn append_googlevideo_range(url: &str, start: u64, end: u64) -> String {
+    if url.contains("range=") {
+        url.to_string()
+    } else if url.contains('?') {
+        format!("{url}&range={start}-{end}")
+    } else {
+        format!("{url}?range={start}-{end}")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -590,19 +621,57 @@ fn write_at_offset(file: &File, offset: u64, mut data: &[u8]) -> std::io::Result
 struct ProbedRangeTarget {
     total_bytes: u64,
     supports_range: bool,
+    use_query_range: bool,
     first_byte: Option<u8>,
 }
 
-/// Probes total byte size and HTTP `Range` support using a 1-byte `GET Range: bytes=0-0` request
-/// (works reliably on `googlevideo.com` and CDNs that reject `HEAD`).
+/// Probes total byte size and HTTP `Range` support.
+/// - For YouTube `googlevideo.com` URLs containing `clen=` (or known filesize), uses YouTube's
+///   native `&range=0-0` query parameter (identical to YouTube's own player, avoiding synthetic
+///   `Range:` header 403 rejections).
+/// - For all other servers, uses a 1-byte `GET Range: bytes=0-0` probe.
 async fn probe_range_target(
     client: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
+    known_filesize: Option<u64>,
     cancel_flag: &AtomicBool,
 ) -> Result<ProbedRangeTarget, HttpRangeError> {
     if cancel_flag.load(Ordering::Relaxed) {
         return Err(HttpRangeError::Cancelled);
+    }
+
+    if is_googlevideo_url(url) && !url.contains("range=") {
+        if let Some(total) = extract_clen_from_url(url).or(known_filesize).filter(|&n| n > 0) {
+            let probe_url = append_googlevideo_range(url, 0, 0);
+            let resp = client
+                .get(&probe_url)
+                .headers(headers.clone())
+                .timeout(Duration::from_secs(18))
+                .send()
+                .await
+                .map_err(|e| HttpRangeError::Failed(format!("Sonde YouTube impossible : {e}")))?;
+            let status = resp.status();
+            if status.is_success() {
+                let first_bytes = resp
+                    .bytes()
+                    .await
+                    .map_err(|e| HttpRangeError::Failed(e.to_string()))?;
+                if first_bytes.len() == 1 {
+                    return Ok(ProbedRangeTarget {
+                        total_bytes: total,
+                        supports_range: true,
+                        use_query_range: true,
+                        first_byte: first_bytes.first().copied(),
+                    });
+                }
+            } else if status.as_u16() == 403 || status.as_u16() == 404 || status.as_u16() == 410 {
+                return Err(HttpRangeError::Failed(format!(
+                    "Le serveur YouTube a renvoyé HTTP {}",
+                    status.as_u16()
+                )));
+            }
+        }
     }
 
     let resp = client
@@ -631,6 +700,7 @@ async fn probe_range_target(
         return Ok(ProbedRangeTarget {
             total_bytes: total,
             supports_range: true,
+            use_query_range: false,
             first_byte: first_bytes.first().copied(),
         });
     }
@@ -640,6 +710,7 @@ async fn probe_range_target(
             return Ok(ProbedRangeTarget {
                 total_bytes: len,
                 supports_range: false,
+                use_query_range: false,
                 first_byte: None,
             });
         }
@@ -654,10 +725,12 @@ async fn probe_range_target(
     )))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_chunk_with_retries(
     client: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
+    use_query_range: bool,
     start: u64,
     end: u64,
     file: &Arc<File>,
@@ -669,7 +742,7 @@ async fn download_chunk_with_retries(
     on_progress: &Arc<dyn Fn(HttpRangeProgress) + Send + Sync>,
 ) -> Result<(), HttpRangeError> {
     let expected_len = end - start + 1;
-    let backoffs = [250u64, 650, 1500, 3000];
+    let backoffs = [350u64, 900, 2000, 4000];
     let mut last_err = String::new();
 
     for attempt in 0..=backoffs.len() {
@@ -677,18 +750,27 @@ async fn download_chunk_with_retries(
             return Err(HttpRangeError::Cancelled);
         }
 
-        let resp_res = client
-            .get(url)
-            .headers(headers.clone())
-            .header(RANGE, format!("bytes={start}-{end}"))
-            .timeout(Duration::from_secs(45))
-            .send()
-            .await;
+        let req = if use_query_range {
+            let ranged_url = append_googlevideo_range(url, start, end);
+            client.get(ranged_url).headers(headers.clone())
+        } else {
+            client
+                .get(url)
+                .headers(headers.clone())
+                .header(RANGE, format!("bytes={start}-{end}"))
+        };
+
+        let resp_res = tokio::time::timeout(Duration::from_secs(20), req.send()).await;
 
         match resp_res {
-            Ok(mut resp) => {
+            Ok(Ok(mut resp)) => {
                 let status = resp.status();
-                if status.as_u16() == 206 || (status.is_success() && start == 0) {
+                let status_ok = if use_query_range {
+                    status.is_success()
+                } else {
+                    status.as_u16() == 206 || (status.is_success() && start == 0)
+                };
+                if status_ok {
                     let mut offset = start;
                     let mut received = 0u64;
                     let mut stream_err: Option<String> = None;
@@ -697,8 +779,8 @@ async fn download_chunk_with_retries(
                         if cancel_flag.load(Ordering::Relaxed) {
                             return Err(HttpRangeError::Cancelled);
                         }
-                        match resp.chunk().await {
-                            Ok(Some(chunk)) => {
+                        match tokio::time::timeout(Duration::from_secs(20), resp.chunk()).await {
+                            Ok(Ok(Some(chunk))) => {
                                 if chunk.is_empty() {
                                     continue;
                                 }
@@ -752,9 +834,13 @@ async fn download_chunk_with_retries(
                                     });
                                 }
                             }
-                            Ok(None) => break,
-                            Err(e) => {
+                            Ok(Ok(None)) => break,
+                            Ok(Err(e)) => {
                                 stream_err = Some(e.to_string());
+                                break;
+                            }
+                            Err(_) => {
+                                stream_err = Some("délai de lecture dépassé (20s)".to_string());
                                 break;
                             }
                         }
@@ -776,15 +862,17 @@ async fn download_chunk_with_retries(
                     if status.as_u16() == 404 || status.as_u16() == 410 {
                         break;
                     }
-                    // On HTTP 403, allow up to 2 retries with backoff if mid-download (transient CDN/YouTube rate burst),
-                    // but fail quickly if even the very first chunk is rejected twice.
-                    if status.as_u16() == 403 && attempt >= 2 {
+                    // Fail fast if chunk 0 itself is rejected twice; allow full retry schedule on mid-stream 403 bursts
+                    if status.as_u16() == 403 && start == 0 && attempt >= 1 {
                         break;
                     }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 last_err = e.to_string();
+            }
+            Err(_) => {
+                last_err = "délai de connexion dépassé (20s)".to_string();
             }
         }
 
@@ -835,6 +923,7 @@ async fn download_stream_to_file(
             client,
             url,
             &headers,
+            probed.use_query_range,
             0,
             total - 1,
             &file,
@@ -856,10 +945,11 @@ async fn download_stream_to_file(
     // Pick 2-8 MiB chunks (below YouTube's 10 MiB per-request throttle cliff, half as many
     // HTTP requests on multi-GB 4K files). Cap googlevideo.com to 8 workers to saturate
     // 50-65 MiB/s without triggering YouTube's burst 403 rate-limiter.
-    let is_googlevideo = url.to_ascii_lowercase().contains("googlevideo.com");
+    let is_googlevideo = is_googlevideo_url(url);
     let max_workers = if is_googlevideo { 8 } else { 16 };
     let workers = concurrency.clamp(2, max_workers);
     let chunk_size = (total / (workers as u64 * 3)).clamp(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES);
+    let use_query_range = probed.use_query_range;
 
     let mut ranges = Vec::new();
     let mut cursor = 0u64;
@@ -906,6 +996,7 @@ async fn download_stream_to_file(
                 &client_c,
                 &url_c,
                 &headers_c,
+                use_query_range,
                 start,
                 end,
                 &file_c,
@@ -998,7 +1089,13 @@ where
             SelectedHttpStreams::Single(stream) => {
                 let headers = build_request_headers(&stream.http_headers);
                 let (probe_res, cover_path) = tokio::join!(
-                    probe_range_target(client, &stream.url, &headers, &cancel_flag),
+                    probe_range_target(
+                        client,
+                        &stream.url,
+                        &headers,
+                        stream.filesize,
+                        &cancel_flag
+                    ),
                     cover_fut
                 );
                 let probed = probe_res?;
@@ -1028,8 +1125,20 @@ where
                 let v_headers = build_request_headers(&video.http_headers);
                 let a_headers = build_request_headers(&audio.http_headers);
                 let (v_probe_res, a_probe_res, cover_path) = tokio::join!(
-                    probe_range_target(client, &video.url, &v_headers, &cancel_flag),
-                    probe_range_target(client, &audio.url, &a_headers, &cancel_flag),
+                    probe_range_target(
+                        client,
+                        &video.url,
+                        &v_headers,
+                        video.filesize,
+                        &cancel_flag
+                    ),
+                    probe_range_target(
+                        client,
+                        &audio.url,
+                        &a_headers,
+                        audio.filesize,
+                        &cancel_flag
+                    ),
                     cover_fut
                 );
                 let v_probed = v_probe_res?;
@@ -1404,6 +1513,14 @@ mod tests {
     fn parses_content_range_header_total_bytes() {
         assert_eq!(parse_content_range_total("bytes 0-0/123456789"), Some(123456789));
         assert_eq!(parse_content_range_total("bytes 0-1023/*"), None);
+        assert_eq!(
+            extract_clen_from_url("https://rr1.googlevideo.com/videoplayback?expire=1&clen=2375880209&gir=yes"),
+            Some(2375880209)
+        );
+        assert_eq!(
+            append_googlevideo_range("https://rr1.googlevideo.com/videoplayback?clen=100", 0, 99),
+            "https://rr1.googlevideo.com/videoplayback?clen=100&range=0-99"
+        );
     }
 
     #[test]
