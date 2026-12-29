@@ -706,7 +706,146 @@ impl DownloadManager {
             }
         }
 
-        let mut result = match native_hls_result {
+        // Phase 2B: Fast native Rust multi-connection HTTP Range downloader for YouTube and
+        // direct HTTPS streams (reuses URLs & headers already probed by yt-dlp --dump-single-json,
+        // skipping a second yt-dlp startup and downloading split video+audio in parallel 2-4 MiB
+        // Range chunks). Falls back seamlessly to yt-dlp if unsupported or rejected.
+        let mut native_fast_result = native_hls_result;
+        if native_fast_result.is_none() && !is_hls_url(&effective_url) {
+            if let Some(ref ff) = ffmpeg_path {
+                let cached_formats =
+                    crate::http_range::get_cached_probed_http_formats(&effective_url)
+                        .or_else(|| {
+                            crate::http_range::get_cached_probed_http_formats(&clean_input_url(
+                                &effective_url,
+                            ))
+                        });
+                if let Some(formats) = cached_formats {
+                    if let Some(selected) = crate::http_range::select_http_streams(
+                        &formats,
+                        &item.mode,
+                        &item.quality,
+                        &item.fps,
+                        &item.format,
+                    ) {
+                        item.status = "downloading".to_string();
+                        item.stage_label = Some("Téléchargement HTTP rapide...".to_string());
+                        self.upsert_and_emit(&app, &item, true).await;
+
+                        let cancel_flag = Arc::new(AtomicBool::new(false));
+                        self.active_cancel_flags
+                            .lock()
+                            .await
+                            .insert(item.id.clone(), Arc::clone(&cancel_flag));
+
+                        let concurrency = if settings.multithreading_enabled {
+                            settings.thread_count.clamp(4, 16) as usize
+                        } else {
+                            1
+                        };
+                        let stem = item
+                            .custom_filename
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(sanitize_filename)
+                            .unwrap_or_else(|| sanitize_filename(&item.title));
+
+                        let cover_spec = item.thumbnail.as_ref().map(|thumb| {
+                            crate::hls::HlsCoverSpec {
+                                thumb_url: thumb.clone(),
+                                title: Some(item.title.clone()),
+                                artist: item.meta.uploader.clone(),
+                                referer: item.referer.clone(),
+                            }
+                        });
+
+                        let (prog_tx, mut prog_rx) =
+                            mpsc::unbounded_channel::<crate::http_range::HttpRangeProgress>();
+                        let mode_c = item.mode.clone();
+                        let fmt_c = item.format.clone();
+                        let qual_c = item.quality.clone();
+                        let staging_c = staging_dir.clone();
+                        let ff_c = ff.clone();
+                        let cancel_c = Arc::clone(&cancel_flag);
+
+                        let dl_handle = tokio::spawn(async move {
+                            crate::http_range::download_http_range_native(
+                                &selected,
+                                &mode_c,
+                                &fmt_c,
+                                &qual_c,
+                                concurrency,
+                                &staging_c,
+                                &stem,
+                                &ff_c,
+                                cover_spec,
+                                cancel_c,
+                                move |p| {
+                                    let _ = prog_tx.send(p);
+                                },
+                            )
+                            .await
+                        });
+
+                        while let Some(prog) = prog_rx.recv().await {
+                            if self.is_cancelled(&item.id).await {
+                                cancel_flag.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                            item.progress = prog.percent.max(item.progress);
+                            if prog.stage == "remuxing" {
+                                item.status = "encoding".to_string();
+                                item.stage_label = Some("Assemblage FFmpeg...".to_string());
+                                item.speed = None;
+                                item.eta = None;
+                            } else {
+                                item.status = "downloading".to_string();
+                                item.stage_label = Some("Téléchargement HTTP rapide...".to_string());
+                                let mib_s = prog.speed_bps / (1024.0 * 1024.0);
+                                item.speed = Some(if mib_s >= 1.0 {
+                                    format!("{mib_s:.2} MiB/s")
+                                } else {
+                                    format!("{:.0} KiB/s", prog.speed_bps / 1024.0)
+                                });
+                                item.eta =
+                                    prog.eta_secs.and_then(|s| format_eta_seconds(s as f64));
+                                if item.file_size.is_none() && prog.total_bytes > 0 {
+                                    item.file_size = Some(prog.total_bytes);
+                                }
+                            }
+                            self.upsert_and_emit(&app, &item, false).await;
+                        }
+
+                        let native_out = dl_handle.await;
+                        self.active_cancel_flags.lock().await.remove(&item.id);
+
+                        match native_out {
+                            Ok(Ok(res)) => {
+                                cover_already_embedded = res.cover_embedded;
+                                native_fast_result =
+                                    Some(Ok(Some(res.output_path.to_string_lossy().to_string())));
+                            }
+                            Ok(Err(crate::http_range::HttpRangeError::Cancelled)) => {
+                                self.cleanup_download_staging(&item.id, &staging_dir).await;
+                                return;
+                            }
+                            Ok(Err(_fallback_reason)) => {
+                                clear_dir_contents(&staging_dir);
+                                item.progress = 0.0;
+                                item.speed = None;
+                                item.eta = None;
+                            }
+                            Err(_) => {
+                                clear_dir_contents(&staging_dir);
+                                item.progress = 0.0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut result = match native_fast_result {
             Some(res) => res,
             None => {
                 // Phase 2 (fallback / non-HLS): Download + FFmpeg encoding via yt-dlp
@@ -3562,6 +3701,17 @@ async fn probe_media_metadata_with_err(
 
     let json: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Réponse de métadonnées invalide renvoyée par yt-dlp.".to_string())?;
+
+    // Cache direct HTTP(S) stream URLs & headers for our native multi-connection HTTP Range engine
+    let direct_http_formats = crate::http_range::extract_direct_http_formats(&json);
+    if !direct_http_formats.is_empty() {
+        let cleaned_key = clean_input_url(url);
+        crate::http_range::cache_probed_http_formats(url, direct_http_formats.clone());
+        if cleaned_key != url {
+            crate::http_range::cache_probed_http_formats(&cleaned_key, direct_http_formats);
+        }
+    }
+
     let title = json
         .get("title")
         .and_then(|v| v.as_str())

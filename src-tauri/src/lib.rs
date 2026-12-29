@@ -2,6 +2,7 @@ mod colors;
 mod converter;
 pub mod downloader;
 pub mod hls;
+pub mod http_range;
 pub mod models;
 pub mod sharecloudy;
 mod storage;
