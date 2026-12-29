@@ -1,11 +1,12 @@
 mod colors;
 mod converter;
-mod downloader;
-mod models;
-mod sharecloudy;
+pub mod downloader;
+pub mod hls;
+pub mod models;
+pub mod sharecloudy;
 mod storage;
 mod thumbnail;
-mod tools;
+pub mod tools;
 
 use downloader::DownloadManager;
 use models::{

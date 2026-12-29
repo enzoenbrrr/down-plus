@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -33,6 +34,7 @@ const CROSS_DRIVE_TMP_FOLDER: &str = ".downplus-tmp";
 pub struct DownloadManager {
     pub items: RwLock<Vec<DownloadItem>>,
     pub active_pids: Mutex<HashMap<String, u32>>,
+    pub active_cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active_staging_dirs: Mutex<HashMap<String, PathBuf>>,
     pub cancelled: Mutex<HashSet<String>>,
     pub semaphore: RwLock<Arc<Semaphore>>,
@@ -53,6 +55,7 @@ impl DownloadManager {
         Self {
             items: RwLock::new(initial_items),
             active_pids: Mutex::new(HashMap::new()),
+            active_cancel_flags: Mutex::new(HashMap::new()),
             active_staging_dirs: Mutex::new(HashMap::new()),
             cancelled: Mutex::new(HashSet::new()),
             semaphore: RwLock::new(Arc::new(Semaphore::new(max_concurrent.clamp(1, 6) as usize))),
@@ -61,6 +64,16 @@ impl DownloadManager {
 
     /// Synchronously kills active download processes and removes all staging temp folders on app exit.
     pub fn shutdown_all_blocking(&self) {
+        let flags: Vec<Arc<AtomicBool>> = self
+            .active_cancel_flags
+            .blocking_lock()
+            .drain()
+            .map(|(_, flag)| flag)
+            .collect();
+        for flag in flags {
+            flag.store(true, Ordering::Relaxed);
+        }
+
         let pids: Vec<u32> = self
             .active_pids
             .blocking_lock()
@@ -197,6 +210,10 @@ impl DownloadManager {
         {
             let mut cancelled = self.cancelled.lock().await;
             cancelled.insert(id.to_string());
+        }
+
+        if let Some(flag) = self.active_cancel_flags.lock().await.remove(id) {
+            flag.store(true, Ordering::Relaxed);
         }
 
         let pid_opt = {
@@ -559,24 +576,146 @@ impl DownloadManager {
             return;
         }
 
-        // Phase 2: Download + FFmpeg encoding via yt-dlp inside isolated staging directory
-        item.status = "downloading".to_string();
-        item.stage_label = Some("Téléchargement...".to_string());
-        self.upsert_and_emit(&app, &item, true).await;
+        // Phase 2: Fast native Rust HLS segment downloader for .m3u8 / HLS streams (bypasses
+        // yt-dlp Python per-fragment overhead), with automatic fallback to yt-dlp for encrypted
+        // or unsupported HLS playlists.
+        let mut native_hls_result: Option<Result<Option<String>, String>> = None;
+        if is_hls_url(&effective_url) {
+            if let Some(ref ff) = ffmpeg_path {
+                item.status = "downloading".to_string();
+                item.stage_label = Some("Téléchargement HLS natif...".to_string());
+                self.upsert_and_emit(&app, &item, true).await;
 
-        let mut result = self
-            .run_ytdlp_download(
-                &app,
-                &mut item,
-                &effective_url,
-                &settings,
-                &staging_dir,
-                &ytdlp_path,
-                ffmpeg_path.as_deref(),
-                false,
-                estimated_audio_bytes,
-            )
-            .await;
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                self.active_cancel_flags
+                    .lock()
+                    .await
+                    .insert(item.id.clone(), Arc::clone(&cancel_flag));
+
+                let concurrency = if settings.multithreading_enabled {
+                    settings.thread_count.clamp(4, 24) as usize
+                } else {
+                    1
+                };
+                let stem = item
+                    .custom_filename
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(sanitize_filename)
+                    .unwrap_or_else(|| sanitize_filename(&item.title));
+
+                let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<crate::hls::HlsProgress>();
+                let url_c = effective_url.clone();
+                let ref_c = item.referer.clone();
+                let mode_c = item.mode.clone();
+                let fmt_c = item.format.clone();
+                let qual_c = item.quality.clone();
+                let staging_c = staging_dir.clone();
+                let ff_c = ff.clone();
+                let cancel_c = Arc::clone(&cancel_flag);
+
+                let dl_handle = tokio::spawn(async move {
+                    crate::hls::download_hls_native(
+                        &url_c,
+                        ref_c.as_deref(),
+                        &mode_c,
+                        &fmt_c,
+                        &qual_c,
+                        concurrency,
+                        &staging_c,
+                        &stem,
+                        &ff_c,
+                        cancel_c,
+                        move |p| {
+                            let _ = prog_tx.send(p);
+                        },
+                    )
+                    .await
+                });
+
+                while let Some(prog) = prog_rx.recv().await {
+                    if self.is_cancelled(&item.id).await {
+                        cancel_flag.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    item.progress = prog.percent.max(item.progress);
+                    if prog.stage == "remuxing" {
+                        item.status = "encoding".to_string();
+                        item.stage_label = Some("Assemblage FFmpeg...".to_string());
+                        item.speed = None;
+                        item.eta = None;
+                    } else {
+                        item.status = "downloading".to_string();
+                        item.stage_label = Some(format!(
+                            "Téléchargement HLS ({}/{})...",
+                            prog.completed_segments, prog.total_segments
+                        ));
+                        let mib_s = prog.speed_bps / (1024.0 * 1024.0);
+                        item.speed = Some(if mib_s >= 1.0 {
+                            format!("{mib_s:.2} MiB/s")
+                        } else {
+                            format!("{:.0} KiB/s", prog.speed_bps / 1024.0)
+                        });
+                        item.eta = prog.eta_secs.and_then(|s| format_eta_seconds(s as f64));
+                        if let Some(est) = prog.total_estimated_bytes {
+                            item.file_size = Some(est);
+                        }
+                    }
+                    self.upsert_and_emit(&app, &item, false).await;
+                }
+
+                let native_out = dl_handle.await;
+                self.active_cancel_flags.lock().await.remove(&item.id);
+
+                match native_out {
+                    Ok(Ok(res)) => {
+                        if item.meta.duration_secs.is_none() && res.duration_secs > 1.0 {
+                            item.meta.duration_secs = Some(res.duration_secs);
+                        }
+                        native_hls_result =
+                            Some(Ok(Some(res.output_path.to_string_lossy().to_string())));
+                    }
+                    Ok(Err(crate::hls::HlsDownloadError::Cancelled)) => {
+                        self.cleanup_download_staging(&item.id, &staging_dir).await;
+                        return;
+                    }
+                    Ok(Err(_fallback_reason)) => {
+                        // Clean any partial native stream files and fall back cleanly to yt-dlp
+                        clear_dir_contents(&staging_dir);
+                        item.progress = 0.0;
+                        item.speed = None;
+                        item.eta = None;
+                    }
+                    Err(_) => {
+                        clear_dir_contents(&staging_dir);
+                        item.progress = 0.0;
+                    }
+                }
+            }
+        }
+
+        let mut result = match native_hls_result {
+            Some(res) => res,
+            None => {
+                // Phase 2 (fallback / non-HLS): Download + FFmpeg encoding via yt-dlp
+                item.status = "downloading".to_string();
+                item.stage_label = Some("Téléchargement...".to_string());
+                self.upsert_and_emit(&app, &item, true).await;
+
+                self.run_ytdlp_download(
+                    &app,
+                    &mut item,
+                    &effective_url,
+                    &settings,
+                    &staging_dir,
+                    &ytdlp_path,
+                    ffmpeg_path.as_deref(),
+                    false,
+                    estimated_audio_bytes,
+                )
+                .await
+            }
+        };
 
         // Automatic anti-403 recovery: clear stale signature cache, wipe partial files, and retry
         if let Err(ref err_msg) = result {
@@ -2669,6 +2808,16 @@ pub async fn probe_media_before_download(
         return crate::sharecloudy::extract_sharecloudy_media(app, &cleaned_url, ffmpeg_path).await;
     }
 
+    // Direct / proxied HLS M3U8 probe (e.g. Coflix `?u=<m3u8>&r=<referer>` or direct `.m3u8`)
+    // Runs natively in Rust without spawning yt-dlp and unwraps proxy wrappers automatically.
+    if let Some((inner_url, inner_ref)) = crate::hls::unwrap_hls_proxy_url(&cleaned_url) {
+        if let Ok(probed_hls) =
+            probe_native_hls_direct(&inner_url, inner_ref.as_deref(), ffmpeg_path).await
+        {
+            return Ok(probed_hls);
+        }
+    }
+
     let ytdlp_bin = resolve_binary("yt-dlp", settings.custom_ytdlp_path.as_deref())
         .ok_or_else(|| {
             "yt-dlp est introuvable sur cet ordinateur. Installez-le depuis Paramètres → Mises à jour.".to_string()
@@ -2838,6 +2987,116 @@ pub async fn probe_media_before_download(
             Err(friendly_probe_error(&yt_err))
         }
     }
+}
+
+async fn probe_native_hls_direct(
+    m3u8_url: &str,
+    referer: Option<&str>,
+    ffmpeg_path: Option<&Path>,
+) -> Result<ProbedMedia, String> {
+    let client = crate::hls::hls_download_client();
+    let mut req = client.get(m3u8_url).timeout(Duration::from_secs(18));
+    if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
+        req = req.header("Referer", r);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Impossible d'accéder au flux HLS : {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Le flux HLS a renvoyé HTTP {}.", resp.status().as_u16()));
+    }
+    let root_text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Impossible de lire le manifeste HLS : {e}"))?;
+    if !root_text.contains("#EXTM3U") {
+        return Err("Le lien ne renvoie pas une playlist M3U8 valide.".to_string());
+    }
+
+    let mut qualities: Vec<String> = Vec::new();
+    let mut max_quality: Option<String> = None;
+    let mut video_sizes: HashMap<String, u64> = HashMap::new();
+    let mut media_url_for_probe = m3u8_url.to_string();
+
+    if root_text.contains("#EXT-X-STREAM-INF") {
+        let (variants, _) = crate::hls::parse_master_playlist(&root_text, m3u8_url, true);
+        let mut sorted: Vec<_> = variants.iter().collect();
+        sorted.sort_by_key(|v| std::cmp::Reverse((v.height.unwrap_or(0), v.bandwidth)));
+        for v in &sorted {
+            if let Some(h) = v.height {
+                let eff_h = match v.width {
+                    Some(w) => effective_quality_height(w as u64, h as u64),
+                    None => h as u64,
+                };
+                let label = height_to_quality_label(eff_h).to_string();
+                if !qualities.contains(&label) {
+                    qualities.push(label);
+                }
+            }
+        }
+        max_quality = qualities.first().cloned();
+        if let Some(best) = crate::hls::pick_hls_variant(&variants, "Max") {
+            media_url_for_probe = best.url.clone();
+        }
+    }
+
+    let (hls_probe, (m3u8_dur, m3u8_bytes)) = tokio::join!(
+        probe_hls_via_ffprobe_with_referer(ffmpeg_path, &media_url_for_probe, referer),
+        probe_hls_manifest_size(m3u8_url, referer, None)
+    );
+
+    if max_quality.is_none() {
+        max_quality = hls_probe.as_ref().and_then(|p| p.quality.clone());
+        if let Some(ref mq) = max_quality {
+            if !qualities.contains(mq) {
+                qualities.push(mq.clone());
+            }
+        }
+    }
+    let detected_fps = hls_probe.as_ref().and_then(|p| p.fps.clone());
+    let final_dur = m3u8_dur.or_else(|| hls_probe.as_ref().and_then(|p| p.duration));
+    let final_est = m3u8_bytes.or_else(|| hls_probe.as_ref().and_then(|p| p.estimated_bytes));
+
+    let mut fps_map: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(ref f) = detected_fps {
+        for q in &qualities {
+            fps_map.insert(q.clone(), vec![f.clone()]);
+        }
+    }
+    if let Some(est_bytes) = final_est {
+        video_sizes.insert("Max".to_string(), est_bytes);
+        if let Some(ref mq) = max_quality {
+            video_sizes.insert(mq.clone(), est_bytes);
+            if let Some(ref f) = detected_fps {
+                video_sizes.insert(format!("{mq}|{f}"), est_bytes);
+            }
+        }
+    }
+    let audio_sizes = build_audio_size_estimates(final_dur, None);
+
+    Ok(ProbedMedia {
+        url: m3u8_url.to_string(),
+        title: derive_fallback_title(m3u8_url),
+        thumbnail: None,
+        meta: MediaMeta {
+            uploader: extract_domain(m3u8_url),
+            duration_secs: final_dur,
+            extractor: Some("HLS / M3U8".to_string()),
+            ..Default::default()
+        },
+        card_colors: None,
+        available_qualities: qualities,
+        available_fps: detected_fps.clone().into_iter().collect(),
+        fps_by_quality: fps_map,
+        max_quality,
+        max_fps: detected_fps,
+        video_sizes,
+        audio_sizes,
+        referer: referer.map(|s| s.to_string()),
+        custom_filename: None,
+        episodes: Vec::new(),
+    })
 }
 
 pub struct HlsProbeResult {
@@ -3904,7 +4163,11 @@ pub fn clean_input_url(raw: &str) -> String {
 
 fn is_hls_url(url: &str) -> bool {
     let lower = url.to_lowercase();
-    lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("format=m3u8")
+    lower.contains(".m3u8")
+        || lower.contains("/hls/")
+        || lower.contains("/hls?")
+        || lower.contains("format=m3u8")
+        || crate::hls::unwrap_hls_proxy_url(url).is_some()
 }
 
 fn extract_domain(url: &str) -> Option<String> {
