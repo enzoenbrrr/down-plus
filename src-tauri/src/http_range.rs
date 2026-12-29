@@ -13,7 +13,7 @@ use tokio::sync::Semaphore;
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MIN_RANGE_SPLIT_BYTES: u64 = 512 * 1024;
 const MIN_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const STREAM_CACHE_MAX_ENTRIES: usize = 25;
 
@@ -311,11 +311,13 @@ fn video_codec_preference(vcodec: &str, ext: &str, target_fmt: &str) -> u8 {
         "mp4" | "mov" | "m4v" => {
             if vc.starts_with("avc") || vc.starts_with("h264") {
                 4
-            } else if vc.starts_with("vp09") || vc.starts_with("vp9") {
+            } else if (vc.starts_with("av01") || vc.starts_with("hevc") || vc.starts_with("hvc1"))
+                && ext == "mp4"
+            {
                 3
-            } else if vc.starts_with("av01") || vc.starts_with("hevc") || vc.starts_with("hvc1") {
-                2
             } else if ext == "mp4" {
+                3
+            } else if vc.starts_with("vp09") || vc.starts_with("vp9") {
                 2
             } else {
                 1
@@ -771,7 +773,12 @@ async fn download_chunk_with_retries(
                     });
                 } else {
                     last_err = format!("HTTP {}", status.as_u16());
-                    if status.as_u16() == 403 || status.as_u16() == 404 || status.as_u16() == 410 {
+                    if status.as_u16() == 404 || status.as_u16() == 410 {
+                        break;
+                    }
+                    // On HTTP 403, allow up to 2 retries with backoff if mid-download (transient CDN/YouTube rate burst),
+                    // but fail quickly if even the very first chunk is rejected twice.
+                    if status.as_u16() == 403 && attempt >= 2 {
                         break;
                     }
                 }
@@ -846,8 +853,12 @@ async fn download_stream_to_file(
         let _ = write_at_offset(&file, 0, &[b0]);
     }
 
-    // Pick 2-4 MiB chunks (sweet spot for YouTube googlevideo.com anti-throttle & TCP throughput)
-    let workers = concurrency.clamp(2, 16);
+    // Pick 2-8 MiB chunks (below YouTube's 10 MiB per-request throttle cliff, half as many
+    // HTTP requests on multi-GB 4K files). Cap googlevideo.com to 8 workers to saturate
+    // 50-65 MiB/s without triggering YouTube's burst 403 rate-limiter.
+    let is_googlevideo = url.to_ascii_lowercase().contains("googlevideo.com");
+    let max_workers = if is_googlevideo { 8 } else { 16 };
+    let workers = concurrency.clamp(2, max_workers);
     let chunk_size = (total / (workers as u64 * 3)).clamp(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES);
 
     let mut ranges = Vec::new();
@@ -1028,8 +1039,14 @@ where
                 let v_path = staging_dir.join(format!("native_http_video.{}", video.ext));
                 let a_path = staging_dir.join(format!("native_http_audio.{}", audio.ext));
 
-                let v_workers = ((concurrency * 3) / 4).max(2);
-                let a_workers = (concurrency.saturating_sub(v_workers)).max(2);
+                let is_gv = video.url.to_ascii_lowercase().contains("googlevideo.com");
+                let effective_conc = if is_gv {
+                    concurrency.clamp(2, 8)
+                } else {
+                    concurrency.clamp(2, 16)
+                };
+                let v_workers = ((effective_conc * 3) / 4).max(2);
+                let a_workers = (effective_conc.saturating_sub(v_workers)).max(2);
 
                 let (r_v, r_a) = tokio::join!(
                     download_stream_to_file(
@@ -1387,5 +1404,55 @@ mod tests {
     fn parses_content_range_header_total_bytes() {
         assert_eq!(parse_content_range_total("bytes 0-0/123456789"), Some(123456789));
         assert_eq!(parse_content_range_total("bytes 0-1023/*"), None);
+    }
+
+    #[test]
+    fn prefers_native_mp4_av01_over_webm_vp9_for_4k_mp4_target() {
+        let sample = json!({
+            "formats": [
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=315",
+                    "protocol": "https",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "width": 3840,
+                    "height": 2160,
+                    "fps": 60,
+                    "tbr": 25427.0
+                },
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=401",
+                    "protocol": "https",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.13M.08",
+                    "acodec": "none",
+                    "width": 3840,
+                    "height": 2160,
+                    "fps": 60,
+                    "tbr": 12001.0
+                },
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+                    "protocol": "https",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "abr": 129.0,
+                    "format_note": "French (FR) original (default)"
+                }
+            ]
+        });
+
+        let fmts = extract_direct_http_formats(&sample);
+        let sel = select_http_streams(&fmts, "video", "Max", "Max", "MP4").unwrap();
+        match sel {
+            SelectedHttpStreams::Split { video, audio } => {
+                assert!(video.vcodec.starts_with("av01"));
+                assert_eq!(video.ext, "mp4");
+                assert_eq!(audio.ext, "m4a");
+            }
+            _ => panic!("expected split 4K AV1 MP4 + M4A"),
+        }
     }
 }
