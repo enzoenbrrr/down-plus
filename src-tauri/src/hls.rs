@@ -160,6 +160,14 @@ impl std::fmt::Display for HlsDownloadError {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct HlsCoverSpec {
+    pub thumb_url: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub referer: Option<String>,
+}
+
 pub struct HlsDownloadResult {
     pub output_path: PathBuf,
     pub downloaded_bytes: u64,
@@ -167,6 +175,7 @@ pub struct HlsDownloadResult {
     pub duration_secs: f64,
     pub download_elapsed: Duration,
     pub remux_elapsed: Duration,
+    pub cover_embedded: bool,
 }
 
 /// Resolves a relative HLS URI against `base_url`, optionally propagating `base_url`'s
@@ -798,8 +807,9 @@ where
 
 /// Downloads all segments of a single MPEG-TS HLS track concurrently and pipes them
 /// strictly in order directly into FFmpeg's `stdin` (`pipe:0`) in real time.
-/// Eliminates both the intermediate `.ts` file on disk (2x less SSD write) and the
-/// post-download remux wait (FFmpeg finalizes the container in milliseconds upon EOF).
+/// When `cover_path` is provided for a compatible container (MP4/MOV/MKV/MP3/M4A/FLAC),
+/// embeds the cover art and metadata in the EXACT SAME FFmpeg pass (eliminating the
+/// multi-second full-file rewrite pass after download).
 #[allow(clippy::too_many_arguments)]
 async fn download_mpegts_piped_to_ffmpeg<F>(
     client: &reqwest::Client,
@@ -809,6 +819,8 @@ async fn download_mpegts_piped_to_ffmpeg<F>(
     ext: &str,
     quality: &str,
     out_path: &Path,
+    cover_path: Option<&Path>,
+    cover_spec: Option<&HlsCoverSpec>,
     ffmpeg_path: &Path,
     concurrency: usize,
     cancel_flag: Arc<AtomicBool>,
@@ -836,8 +848,22 @@ where
         "pipe:0",
     ]);
 
+    let can_embed_cover_mp4 = !is_audio_mode && matches!(ext, "mp4" | "m4v" | "mov");
+    let can_embed_cover_mkv = !is_audio_mode && ext == "mkv";
+    let can_embed_cover_audio = is_audio_mode && matches!(ext, "mp3" | "m4a" | "flac");
+    let cover_attached = cover_path.is_some()
+        && (can_embed_cover_mp4 || can_embed_cover_mkv || can_embed_cover_audio);
+
+    if let Some(cp) = cover_path.filter(|_| can_embed_cover_mp4 || can_embed_cover_audio) {
+        cmd.arg("-i").arg(cp);
+    }
+
     if is_audio_mode {
-        cmd.arg("-vn");
+        if cover_attached && can_embed_cover_audio {
+            cmd.args(["-map", "0:a:0", "-map", "1:v:0"]);
+        } else {
+            cmd.arg("-vn");
+        }
         let bitrate_digits: String = quality.chars().filter(|c| c.is_ascii_digit()).collect();
         let kbps = if !bitrate_digits.is_empty() {
             format!("{bitrate_digits}k")
@@ -847,15 +873,35 @@ where
         match ext {
             "mp3" => {
                 cmd.args(["-c:a", "libmp3lame", "-b:a", &kbps]);
+                if cover_attached {
+                    cmd.args([
+                        "-c:v",
+                        "mjpeg",
+                        "-id3v2_version",
+                        "3",
+                        "-metadata:s:v",
+                        "title=Album cover",
+                        "-metadata:s:v",
+                        "comment=Cover (front)",
+                        "-disposition:v:0",
+                        "attached_pic",
+                    ]);
+                }
             }
             "m4a" => {
                 cmd.args(["-c:a", "aac", "-b:a", &kbps]);
+                if cover_attached {
+                    cmd.args(["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]);
+                }
             }
             "opus" => {
                 cmd.args(["-c:a", "libopus", "-b:a", &kbps]);
             }
             "flac" => {
                 cmd.args(["-c:a", "flac"]);
+                if cover_attached {
+                    cmd.args(["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]);
+                }
             }
             "wav" => {
                 cmd.args(["-c:a", "pcm_s16le"]);
@@ -864,12 +910,51 @@ where
                 cmd.args(["-c:a", "copy"]);
             }
         }
+    } else if cover_attached && can_embed_cover_mp4 {
+        cmd.args([
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-map",
+            "1:v:0",
+            "-c",
+            "copy",
+            "-c:v:1",
+            "mjpeg",
+            "-disposition:v:1",
+            "attached_pic",
+            "-bsf:a",
+            "aac_adtstoasc",
+        ]);
+    } else if cover_attached && can_embed_cover_mkv {
+        cmd.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"]);
+        if let Some(cp) = cover_path {
+            cmd.arg("-attach")
+                .arg(cp)
+                .args([
+                    "-metadata:s:t",
+                    "mimetype=image/jpeg",
+                    "-metadata:s:t",
+                    "filename=cover.jpg",
+                ]);
+        }
     } else {
         cmd.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"]);
         if matches!(ext, "mp4" | "mov" | "m4v") {
             cmd.args(["-bsf:a", "aac_adtstoasc"]);
         }
     }
+
+    if let Some(spec) = cover_spec {
+        if let Some(ref title) = spec.title.as_deref().filter(|t| !t.trim().is_empty()) {
+            cmd.args(["-metadata", &format!("title={title}")]);
+        }
+        if let Some(ref artist) = spec.artist.as_deref().filter(|a| !a.trim().is_empty()) {
+            cmd.args(["-metadata", &format!("artist={artist}")]);
+        }
+    }
+
     cmd.arg(out_path);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1082,13 +1167,15 @@ where
         duration_secs: playlist.total_duration,
         download_elapsed,
         remux_elapsed,
+        cover_embedded: cover_attached,
     })
 }
 
 /// High-speed native Rust HLS downloader + FFmpeg remuxer.
 /// Supports both muxed VOD HLS playlists (e.g. Sharecloudy `.ts`) and demuxed master playlists
 /// with separate video + audio renditions (e.g. Vidzy/Coflix), with automatic proxy unwrapping,
-/// query-string token propagation, HTTP connection reuse, and zero per-fragment temp files.
+/// query-string token propagation, HTTP connection reuse, single-pass cover embedding, and
+/// live `pipe:0` FFmpeg remuxing.
 #[allow(clippy::too_many_arguments)]
 pub async fn download_hls_native<F>(
     raw_url: &str,
@@ -1100,6 +1187,7 @@ pub async fn download_hls_native<F>(
     staging_dir: &Path,
     output_stem: &str,
     ffmpeg_path: &Path,
+    cover_spec: Option<HlsCoverSpec>,
     cancel_flag: Arc<AtomicBool>,
     on_progress: F,
 ) -> Result<HlsDownloadResult, HlsDownloadError>
@@ -1119,9 +1207,24 @@ where
         return Err(HlsDownloadError::Cancelled);
     }
 
-    let root_text = fetch_text_with_referer(client, &root_url, effective_referer.as_deref())
-        .await
-        .map_err(HlsDownloadError::Failed)?;
+    // Fetch root playlist AND normalize cover JPEG in parallel so cover embedding adds 0ms wait
+    let (root_res, cover_path) = tokio::join!(
+        fetch_text_with_referer(client, &root_url, effective_referer.as_deref()),
+        async {
+            let spec = cover_spec.as_ref()?;
+            let (jpeg_bytes, _, _) = crate::thumbnail::fetch_cover_as_jpeg(
+                &spec.thumb_url,
+                spec.referer.as_deref(),
+            )
+            .await
+            .ok()?;
+            let path = staging_dir.join(".downplus_hls_cover.jpg");
+            tokio::fs::write(&path, &jpeg_bytes).await.ok()?;
+            Some(path)
+        }
+    );
+
+    let root_text = root_res.map_err(HlsDownloadError::Failed)?;
 
     if !root_text.contains("#EXTM3U") {
         return Err(HlsDownloadError::Unsupported(
@@ -1227,7 +1330,7 @@ where
 
     if can_pipe_live {
         if let Some(ref v_pl) = video_pl_opt {
-            return download_mpegts_piped_to_ffmpeg(
+            let res = download_mpegts_piped_to_ffmpeg(
                 client,
                 v_pl,
                 effective_referer.as_deref(),
@@ -1235,12 +1338,18 @@ where
                 &ext,
                 quality,
                 &out_path,
+                cover_path.as_deref(),
+                cover_spec.as_ref(),
                 ffmpeg_path,
                 concurrency,
                 cancel_flag,
                 on_progress,
             )
             .await;
+            if let Some(ref cp) = cover_path {
+                let _ = std::fs::remove_file(cp);
+            }
+            return res;
         }
     }
 
@@ -1359,20 +1468,46 @@ where
 
     let remux_start = Instant::now();
 
+    let can_embed_cover_mp4 = !is_audio_mode && matches!(ext.as_str(), "mp4" | "m4v" | "mov");
+    let can_embed_cover_mkv = !is_audio_mode && ext == "mkv";
+    let can_embed_cover_audio = is_audio_mode && matches!(ext.as_str(), "mp3" | "m4a" | "flac");
+    let cover_attached = cover_path.is_some()
+        && (can_embed_cover_mp4 || can_embed_cover_mkv || can_embed_cover_audio);
+
     let run_remux = |use_aac_bsf: bool| {
         let mut cmd = hidden_tokio_command(ffmpeg_path);
         cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"]);
 
         let has_both = video_temp.is_some() && audio_temp.is_some();
+        let mut input_count = 0usize;
         if let Some(ref v_path) = video_temp {
             cmd.arg("-i").arg(v_path);
+            input_count += 1;
         }
         if let Some(ref a_path) = audio_temp {
             cmd.arg("-i").arg(a_path);
+            input_count += 1;
         }
+        let cover_input_idx = if cover_attached && (can_embed_cover_mp4 || can_embed_cover_audio) {
+            if let Some(ref cp) = cover_path {
+                cmd.arg("-i").arg(cp);
+                let idx = input_count;
+                input_count += 1;
+                Some(idx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = input_count;
 
         if is_audio_mode {
-            cmd.arg("-vn");
+            if let Some(c_idx) = cover_input_idx {
+                cmd.args(["-map", "0:a:0", "-map", &format!("{c_idx}:v:0")]);
+            } else {
+                cmd.arg("-vn");
+            }
             let bitrate_digits: String = quality.chars().filter(|c| c.is_ascii_digit()).collect();
             let kbps = if !bitrate_digits.is_empty() {
                 format!("{bitrate_digits}k")
@@ -1382,15 +1517,31 @@ where
             match ext.as_str() {
                 "mp3" => {
                     cmd.args(["-c:a", "libmp3lame", "-b:a", &kbps]);
+                    if cover_input_idx.is_some() {
+                        cmd.args([
+                            "-c:v",
+                            "mjpeg",
+                            "-id3v2_version",
+                            "3",
+                            "-disposition:v:0",
+                            "attached_pic",
+                        ]);
+                    }
                 }
                 "m4a" => {
-                    cmd.args(["-c:a", "aac", "-b:a", &kbps, "-movflags", "+faststart"]);
+                    cmd.args(["-c:a", "aac", "-b:a", &kbps]);
+                    if cover_input_idx.is_some() {
+                        cmd.args(["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]);
+                    }
                 }
                 "opus" => {
                     cmd.args(["-c:a", "libopus", "-b:a", &kbps]);
                 }
                 "flac" => {
                     cmd.args(["-c:a", "flac"]);
+                    if cover_input_idx.is_some() {
+                        cmd.args(["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]);
+                    }
                 }
                 "wav" => {
                     cmd.args(["-c:a", "pcm_s16le"]);
@@ -1405,15 +1556,41 @@ where
             } else {
                 cmd.args(["-map", "0:v:0?", "-map", "0:a:0?"]);
             }
+            if let Some(c_idx) = cover_input_idx {
+                cmd.args(["-map", &format!("{c_idx}:v:0")]);
+            }
             let is_mp4_family = matches!(ext.as_str(), "mp4" | "mov" | "m4v");
             let is_webm = ext == "webm";
             if is_webm {
                 cmd.args(["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-c:a", "libopus"]);
             } else {
                 cmd.args(["-c", "copy"]);
+                if cover_input_idx.is_some() && is_mp4_family {
+                    cmd.args(["-c:v:1", "mjpeg", "-disposition:v:1", "attached_pic"]);
+                } else if cover_attached && can_embed_cover_mkv {
+                    if let Some(ref cp) = cover_path {
+                        cmd.arg("-attach")
+                            .arg(cp)
+                            .args([
+                                "-metadata:s:t",
+                                "mimetype=image/jpeg",
+                                "-metadata:s:t",
+                                "filename=cover.jpg",
+                            ]);
+                    }
+                }
                 if is_mp4_family && use_aac_bsf {
                     cmd.args(["-bsf:a", "aac_adtstoasc"]);
                 }
+            }
+        }
+
+        if let Some(ref spec) = cover_spec {
+            if let Some(ref title) = spec.title.as_deref().filter(|t| !t.trim().is_empty()) {
+                cmd.args(["-metadata", &format!("title={title}")]);
+            }
+            if let Some(ref artist) = spec.artist.as_deref().filter(|a| !a.trim().is_empty()) {
+                cmd.args(["-metadata", &format!("artist={artist}")]);
             }
         }
 
@@ -1437,12 +1614,15 @@ where
             .map_err(|e| HlsDownloadError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
     }
 
-    // Clean up raw intermediate stream files immediately
+    // Clean up raw intermediate stream & cover files immediately
     if let Some(ref p) = video_temp {
         let _ = std::fs::remove_file(p);
     }
     if let Some(ref p) = audio_temp {
         let _ = std::fs::remove_file(p);
+    }
+    if let Some(ref cp) = cover_path {
+        let _ = std::fs::remove_file(cp);
     }
 
     if !output.status.success() || !out_path.is_file() {
@@ -1463,6 +1643,7 @@ where
         duration_secs,
         download_elapsed,
         remux_elapsed,
+        cover_embedded: cover_attached,
     })
 }
 

@@ -317,7 +317,7 @@ async fn has_embedded_thumbnail(
     false
 }
 
-async fn fetch_cover_as_jpeg(
+pub(crate) async fn fetch_cover_as_jpeg(
     thumb_url: &str,
     referer: Option<&str>,
 ) -> Result<(Vec<u8>, u32, u32), String> {

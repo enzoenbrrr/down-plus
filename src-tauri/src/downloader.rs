@@ -580,6 +580,7 @@ impl DownloadManager {
         // yt-dlp Python per-fragment overhead), with automatic fallback to yt-dlp for encrypted
         // or unsupported HLS playlists.
         let mut native_hls_result: Option<Result<Option<String>, String>> = None;
+        let mut cover_already_embedded = false;
         if is_hls_url(&effective_url) {
             if let Some(ref ff) = ffmpeg_path {
                 item.status = "downloading".to_string();
@@ -604,6 +605,13 @@ impl DownloadManager {
                     .map(sanitize_filename)
                     .unwrap_or_else(|| sanitize_filename(&item.title));
 
+                let cover_spec = item.thumbnail.as_ref().map(|thumb| crate::hls::HlsCoverSpec {
+                    thumb_url: thumb.clone(),
+                    title: Some(item.title.clone()),
+                    artist: item.meta.uploader.clone(),
+                    referer: item.referer.clone(),
+                });
+
                 let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<crate::hls::HlsProgress>();
                 let url_c = effective_url.clone();
                 let ref_c = item.referer.clone();
@@ -625,6 +633,7 @@ impl DownloadManager {
                         &staging_c,
                         &stem,
                         &ff_c,
+                        cover_spec,
                         cancel_c,
                         move |p| {
                             let _ = prog_tx.send(p);
@@ -672,6 +681,7 @@ impl DownloadManager {
                         if item.meta.duration_secs.is_none() && res.duration_secs > 1.0 {
                             item.meta.duration_secs = Some(res.duration_secs);
                         }
+                        cover_already_embedded = res.cover_embedded;
                         native_hls_result =
                             Some(Ok(Some(res.output_path.to_string_lossy().to_string())));
                     }
@@ -777,6 +787,9 @@ impl DownloadManager {
                 // cleanly downscale / cap FPS with FFmpeg before embedding cover art.
                 if item.mode == "video" {
                     if let Some(ref ff) = ffmpeg_path {
+                        let mtime_before = fs::metadata(&staged_file)
+                            .and_then(|m| m.modified())
+                            .ok();
                         self.maybe_conform_downloaded_video(
                             &app,
                             &mut item,
@@ -786,6 +799,12 @@ impl DownloadManager {
                             ff,
                         )
                         .await;
+                        let mtime_after = fs::metadata(&staged_file)
+                            .and_then(|m| m.modified())
+                            .ok();
+                        if mtime_before != mtime_after {
+                            cover_already_embedded = false;
+                        }
                     }
                 }
 
@@ -794,26 +813,29 @@ impl DownloadManager {
                     return;
                 }
 
-                // Guarantee embedded thumbnail/poster across all formats (including WEBM, WAV & Sharecloudy)
-                if let Some(ref thumb_url) = item.thumbnail {
-                    item.status = "encoding".to_string();
-                    item.progress = item.progress.max(99.2);
-                    item.stage_label = Some("Intégration de la miniature...".to_string());
-                    self.upsert_and_emit(&app, &item, false).await;
+                // Guarantee embedded thumbnail/poster across all formats (including WEBM, WAV & Sharecloudy).
+                // Skipped cleanly when the native single-pass HLS muxer already embedded the cover (saves 6-7s!).
+                if !cover_already_embedded {
+                    if let Some(ref thumb_url) = item.thumbnail {
+                        item.status = "encoding".to_string();
+                        item.progress = item.progress.max(99.2);
+                        item.stage_label = Some("Intégration de la miniature...".to_string());
+                        self.upsert_and_emit(&app, &item, false).await;
 
-                    let _ = ensure_embedded_thumbnail(
-                        &staged_file,
-                        &staging_dir,
-                        thumb_url,
-                        ffmpeg_path.as_deref(),
-                        CoverMetadata {
-                            title: Some(&item.title),
-                            artist: item.meta.uploader.as_deref(),
-                            referer: item.referer.as_deref(),
-                        },
-                        Some((&self.active_pids, &item.id)),
-                    )
-                    .await;
+                        let _ = ensure_embedded_thumbnail(
+                            &staged_file,
+                            &staging_dir,
+                            thumb_url,
+                            ffmpeg_path.as_deref(),
+                            CoverMetadata {
+                                title: Some(&item.title),
+                                artist: item.meta.uploader.as_deref(),
+                                referer: item.referer.as_deref(),
+                            },
+                            Some((&self.active_pids, &item.id)),
+                        )
+                        .await;
+                    }
                 }
 
                 if self.is_cancelled(&item.id).await {
