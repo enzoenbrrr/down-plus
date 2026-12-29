@@ -714,6 +714,36 @@ impl DownloadManager {
         let mut native_fast_result = native_hls_result;
         if native_fast_result.is_none() && !is_hls_url(&effective_url) {
             if let Some(ref ff) = ffmpeg_path {
+                // If an instant YouTube InnerTube probe spawned a background stream warmup,
+                // join that in-flight task (or run it once if expired) so we always download
+                // with verified full-range URLs (zero PO-token 403) without spawning yt-dlp twice.
+                if crate::youtube::extract_youtube_video_id(&effective_url).is_some()
+                    && crate::http_range::get_cached_probed_http_formats(&effective_url).is_none()
+                    && crate::http_range::get_cached_probed_http_formats(&clean_input_url(
+                        &effective_url,
+                    ))
+                    .is_none()
+                {
+                    item.status = "fetching_info".to_string();
+                    item.stage_label = Some("Préparation du flux rapide...".to_string());
+                    self.upsert_and_emit(&app, &item, false).await;
+
+                    if !await_youtube_stream_warmup(&effective_url).await {
+                        let _ = probe_ytdlp_json_and_cache(
+                            &ytdlp_path,
+                            Some(ff.as_path()),
+                            &settings,
+                            &effective_url,
+                            false,
+                        )
+                        .await;
+                    }
+                    if self.is_cancelled(&item.id).await {
+                        self.cleanup_download_staging(&item.id, &staging_dir).await;
+                        return;
+                    }
+                }
+
                 for http_attempt in 0..2u8 {
                     if self.is_cancelled(&item.id).await {
                         self.cleanup_download_staging(&item.id, &staging_dir).await;
@@ -3699,13 +3729,95 @@ fn friendly_probe_error(raw: &str) -> String {
     }
 }
 
-async fn probe_media_metadata_with_err(
+static YT_STREAM_WARMUPS: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<bool>>>,
+> = std::sync::OnceLock::new();
+
+fn yt_stream_warmups(
+) -> &'static std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<bool>>> {
+    YT_STREAM_WARMUPS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Spawns a deduplicated silent background `yt-dlp --dump-single-json` warmup right after
+/// an instant InnerTube YouTube preview so verified full-range `googlevideo.com` URLs are
+/// already cached in `http_range` by the time the user clicks Download.
+fn spawn_youtube_stream_warmup(
+    url: &str,
+    ytdlp_path: &Path,
+    ffmpeg_path: Option<&Path>,
+    settings: &AppSettings,
+) {
+    let key = clean_input_url(url);
+    if crate::http_range::get_cached_probed_http_formats(&key).is_some() {
+        return;
+    }
+
+    let tx = {
+        let Ok(mut map) = yt_stream_warmups().lock() else {
+            return;
+        };
+        if let Some(existing) = map.get(&key) {
+            if !*existing.borrow() {
+                return; // already warming up
+            }
+        }
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        map.insert(key.clone(), rx);
+        tx
+    };
+
+    let ytdlp_c = ytdlp_path.to_path_buf();
+    let ffmpeg_c = ffmpeg_path.map(Path::to_path_buf);
+    let settings_c = settings.clone();
+    let raw_url_c = url.to_string();
+
+    tokio::spawn(async move {
+        let _ = probe_ytdlp_json_and_cache(
+            &ytdlp_c,
+            ffmpeg_c.as_deref(),
+            &settings_c,
+            &raw_url_c,
+            false,
+        )
+        .await;
+        let _ = tx.send(true);
+        if let Ok(mut map) = yt_stream_warmups().lock() {
+            map.remove(&key);
+        }
+    });
+}
+
+async fn await_youtube_stream_warmup(url: &str) -> bool {
+    let key = clean_input_url(url);
+    if crate::http_range::get_cached_probed_http_formats(&key).is_some()
+        || crate::http_range::get_cached_probed_http_formats(url).is_some()
+    {
+        return true;
+    }
+
+    let rx_opt = yt_stream_warmups()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&key).cloned());
+    if let Some(mut rx) = rx_opt {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(20),
+            rx.wait_for(|&done| done),
+        )
+        .await;
+        return crate::http_range::get_cached_probed_http_formats(&key).is_some()
+            || crate::http_range::get_cached_probed_http_formats(url).is_some();
+    }
+    false
+}
+
+async fn probe_ytdlp_json_and_cache(
     ytdlp_path: &Path,
     ffmpeg_path: Option<&Path>,
     settings: &AppSettings,
     url: &str,
     use_403_fallback: bool,
-) -> Result<ProbedInfo, String> {
+) -> Result<Value, String> {
     let mut cmd = hidden_tokio_command(ytdlp_path);
     cmd.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
     cmd.args([
@@ -3744,13 +3856,55 @@ async fn probe_media_metadata_with_err(
     let json: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Réponse de métadonnées invalide renvoyée par yt-dlp.".to_string())?;
 
-    // Cache direct HTTP(S) stream URLs & headers for our native multi-connection HTTP Range engine
     let direct_http_formats = crate::http_range::extract_direct_http_formats(&json);
     if !direct_http_formats.is_empty() {
         let cleaned_key = clean_input_url(url);
         crate::http_range::cache_probed_http_formats(url, direct_http_formats.clone());
         if cleaned_key != url {
             crate::http_range::cache_probed_http_formats(&cleaned_key, direct_http_formats);
+        }
+    }
+    Ok(json)
+}
+
+async fn probe_media_metadata_with_err(
+    ytdlp_path: &Path,
+    ffmpeg_path: Option<&Path>,
+    settings: &AppSettings,
+    url: &str,
+    use_403_fallback: bool,
+) -> Result<ProbedInfo, String> {
+    // Ultra-fast native Rust YouTube extractor (InnerTube API: ~100-300ms instead of ~6-9s
+    // via yt-dlp + Python + Deno). Immediately populates the preload card with full metadata,
+    // qualities, FPS, and sizes, while silently warming up verified full-range Deno stream URLs
+    // in the background (avoids YouTube IOS PO-token 403 on multi-GB downloads).
+    if !use_403_fallback && crate::youtube::extract_youtube_video_id(url).is_some() {
+        match crate::youtube::probe_youtube_innertube_json(url).await {
+            Ok(json) => {
+                spawn_youtube_stream_warmup(url, ytdlp_path, ffmpeg_path, settings);
+                return Ok(parse_probed_info_from_json(url, &json, false));
+            }
+            Err(e) => {
+                eprintln!("[DOWN+ youtube] InnerTube fallback vers yt-dlp : {e}");
+            }
+        }
+    }
+
+    let json =
+        probe_ytdlp_json_and_cache(ytdlp_path, ffmpeg_path, settings, url, use_403_fallback)
+            .await?;
+    Ok(parse_probed_info_from_json(url, &json, false))
+}
+
+fn parse_probed_info_from_json(url: &str, json: &Value, cache_direct_streams: bool) -> ProbedInfo {
+    if cache_direct_streams {
+        let direct_http_formats = crate::http_range::extract_direct_http_formats(json);
+        if !direct_http_formats.is_empty() {
+            let cleaned_key = clean_input_url(url);
+            crate::http_range::cache_probed_http_formats(url, direct_http_formats.clone());
+            if cleaned_key != url {
+                crate::http_range::cache_probed_http_formats(&cleaned_key, direct_http_formats);
+            }
         }
     }
 
@@ -3822,7 +3976,7 @@ async fn probe_media_metadata_with_err(
         .map(String::from);
 
     let (available_qualities, available_fps, fps_by_quality) =
-        extract_available_video_options(&json);
+        extract_available_video_options(json);
     let max_quality = available_qualities.first().cloned();
     let max_fps = max_quality
         .as_ref()
@@ -3831,13 +3985,13 @@ async fn probe_media_metadata_with_err(
         .cloned()
         .or_else(|| available_fps.first().cloned());
     let (video_sizes, audio_sizes) = extract_estimated_sizes(
-        &json,
+        json,
         duration_secs,
         max_quality.as_deref(),
         max_fps.as_deref(),
     );
 
-    Ok(ProbedInfo {
+    ProbedInfo {
         title,
         thumbnail,
         meta: MediaMeta {
@@ -3857,7 +4011,7 @@ async fn probe_media_metadata_with_err(
         max_fps,
         video_sizes,
         audio_sizes,
-    })
+    }
 }
 
 /// Computes the standard 16:9-equivalent quality height for any aspect ratio so cropped

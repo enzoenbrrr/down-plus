@@ -8,6 +8,7 @@ pub mod sharecloudy;
 mod storage;
 mod thumbnail;
 pub mod tools;
+pub mod youtube;
 
 use downloader::DownloadManager;
 use models::{
