@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Semaphore};
 
 const HLS_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -794,6 +796,295 @@ where
     Ok(())
 }
 
+/// Downloads all segments of a single MPEG-TS HLS track concurrently and pipes them
+/// strictly in order directly into FFmpeg's `stdin` (`pipe:0`) in real time.
+/// Eliminates both the intermediate `.ts` file on disk (2x less SSD write) and the
+/// post-download remux wait (FFmpeg finalizes the container in milliseconds upon EOF).
+#[allow(clippy::too_many_arguments)]
+async fn download_mpegts_piped_to_ffmpeg<F>(
+    client: &reqwest::Client,
+    playlist: &HlsMediaPlaylist,
+    referer: Option<&str>,
+    is_audio_mode: bool,
+    ext: &str,
+    quality: &str,
+    out_path: &Path,
+    ffmpeg_path: &Path,
+    concurrency: usize,
+    cancel_flag: Arc<AtomicBool>,
+    on_progress: Arc<F>,
+) -> Result<HlsDownloadResult, HlsDownloadError>
+where
+    F: Fn(HlsProgress) + Send + Sync + 'static,
+{
+    let total_segs = playlist.segments.len();
+    if total_segs == 0 {
+        return Err(HlsDownloadError::Failed(
+            "Aucun segment trouvé dans la playlist HLS.".to_string(),
+        ));
+    }
+
+    let mut cmd = hidden_tokio_command(ffmpeg_path);
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "mpegts",
+        "-i",
+        "pipe:0",
+    ]);
+
+    if is_audio_mode {
+        cmd.arg("-vn");
+        let bitrate_digits: String = quality.chars().filter(|c| c.is_ascii_digit()).collect();
+        let kbps = if !bitrate_digits.is_empty() {
+            format!("{bitrate_digits}k")
+        } else {
+            "320k".to_string()
+        };
+        match ext {
+            "mp3" => {
+                cmd.args(["-c:a", "libmp3lame", "-b:a", &kbps]);
+            }
+            "m4a" => {
+                cmd.args(["-c:a", "aac", "-b:a", &kbps]);
+            }
+            "opus" => {
+                cmd.args(["-c:a", "libopus", "-b:a", &kbps]);
+            }
+            "flac" => {
+                cmd.args(["-c:a", "flac"]);
+            }
+            "wav" => {
+                cmd.args(["-c:a", "pcm_s16le"]);
+            }
+            _ => {
+                cmd.args(["-c:a", "copy"]);
+            }
+        }
+    } else {
+        cmd.args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"]);
+        if matches!(ext, "mp4" | "mov" | "m4v") {
+            cmd.args(["-bsf:a", "aac_adtstoasc"]);
+        }
+    }
+    cmd.arg(out_path);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| HlsDownloadError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| HlsDownloadError::Failed("Impossible d'ouvrir le pipe FFmpeg.".to_string()))?;
+    let stderr_handle = child.stderr.take().map(|mut err_pipe| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = err_pipe.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).trim().to_string()
+        })
+    });
+
+    let dl_start = Instant::now();
+    let workers = concurrency.clamp(1, 24);
+    let sem = Arc::new(Semaphore::new(workers));
+    let (tx, mut rx) = mpsc::channel::<Result<(usize, Vec<u8>), HlsDownloadError>>(workers * 2);
+    let failed_flag = Arc::new(AtomicBool::new(false));
+
+    let urls: Vec<String> = playlist.segments.iter().map(|(_, u)| u.clone()).collect();
+    let referer_owned = referer.map(|s| s.to_string());
+    let cancel_prod = Arc::clone(&cancel_flag);
+    let failed_prod = Arc::clone(&failed_flag);
+    let client_prod = client.clone();
+
+    let producer = tokio::spawn(async move {
+        for (idx, seg_url) in urls.into_iter().enumerate() {
+            if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(permit) = Arc::clone(&sem).acquire_owned().await else {
+                break;
+            };
+            if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
+                drop(permit);
+                break;
+            }
+
+            let tx_c = tx.clone();
+            let client_c = client_prod.clone();
+            let ref_c = referer_owned.clone();
+            let cancel_c = Arc::clone(&cancel_prod);
+            let failed_c = Arc::clone(&failed_prod);
+
+            tokio::spawn(async move {
+                let _permit = permit;
+                if cancel_c.load(Ordering::Relaxed) || failed_c.load(Ordering::Relaxed) {
+                    return;
+                }
+                match download_segment_with_retries(&client_c, &seg_url, ref_c.as_deref(), &cancel_c)
+                    .await
+                {
+                    Ok(bytes) => {
+                        let _ = tx_c.send(Ok((idx, bytes))).await;
+                    }
+                    Err(e) => {
+                        failed_c.store(true, Ordering::Relaxed);
+                        let _ = tx_c.send(Err(e)).await;
+                    }
+                }
+            });
+        }
+    });
+
+    let mut pending: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut next_write_idx = 0usize;
+    let mut completed_count = 0usize;
+    let mut downloaded_bytes = 0u64;
+    let mut last_emit = Instant::now()
+        .checked_sub(Duration::from_millis(500))
+        .unwrap_or_else(Instant::now);
+    let mut first_error: Option<HlsDownloadError> = None;
+
+    while next_write_idx < total_segs {
+        if cancel_flag.load(Ordering::Relaxed) {
+            first_error = Some(HlsDownloadError::Cancelled);
+            break;
+        }
+
+        let Some(msg) = rx.recv().await else {
+            if next_write_idx < total_segs {
+                first_error = Some(HlsDownloadError::Failed(
+                    "Téléchargement interrompu avant la fin des segments HLS.".to_string(),
+                ));
+            }
+            break;
+        };
+
+        match msg {
+            Ok((idx, data)) => {
+                completed_count += 1;
+                downloaded_bytes += data.len() as u64;
+                pending.insert(idx, data);
+
+                while let Some(buf) = pending.remove(&next_write_idx) {
+                    if let Err(e) = stdin.write_all(&buf).await {
+                        failed_flag.store(true, Ordering::Relaxed);
+                        first_error = Some(HlsDownloadError::Failed(format!(
+                            "Écriture vers le pipe FFmpeg interrompue : {e}"
+                        )));
+                        break;
+                    }
+                    next_write_idx += 1;
+                }
+                if first_error.is_some() {
+                    break;
+                }
+
+                let now = Instant::now();
+                if now.duration_since(last_emit) >= Duration::from_millis(200)
+                    || completed_count == total_segs
+                {
+                    last_emit = now;
+                    let elapsed = dl_start.elapsed().as_secs_f64().max(0.05);
+                    let speed_bps = downloaded_bytes as f64 / elapsed;
+                    let ratio = (completed_count as f64 / total_segs.max(1) as f64).clamp(0.0, 1.0);
+                    let est_total = if completed_count >= 2 {
+                        Some(
+                            ((downloaded_bytes as f64 / completed_count as f64)
+                                * total_segs as f64)
+                                .round() as u64,
+                        )
+                    } else {
+                        None
+                    };
+                    let eta_secs = if ratio > 0.01 && ratio < 1.0 {
+                        Some(((elapsed * (1.0 - ratio) / ratio).ceil()) as u64)
+                    } else {
+                        Some(0)
+                    };
+                    on_progress(HlsProgress {
+                        completed_segments: completed_count,
+                        total_segments: total_segs,
+                        downloaded_bytes,
+                        total_estimated_bytes: est_total,
+                        percent: (ratio * 98.0).clamp(0.0, 98.0),
+                        speed_bps,
+                        eta_secs,
+                        stage: "downloading",
+                    });
+                }
+            }
+            Err(e) => {
+                failed_flag.store(true, Ordering::Relaxed);
+                first_error = Some(e);
+                break;
+            }
+        }
+    }
+
+    drop(rx);
+    producer.abort();
+
+    if let Some(err) = first_error {
+        drop(stdin);
+        let _ = child.kill().await;
+        let _ = std::fs::remove_file(out_path);
+        return Err(err);
+    }
+
+    let download_elapsed = dl_start.elapsed();
+    let finalize_start = Instant::now();
+
+    on_progress(HlsProgress {
+        completed_segments: total_segs,
+        total_segments: total_segs,
+        downloaded_bytes,
+        total_estimated_bytes: Some(downloaded_bytes),
+        percent: 98.5,
+        speed_bps: downloaded_bytes as f64 / download_elapsed.as_secs_f64().max(0.05),
+        eta_secs: Some(0),
+        stage: "remuxing",
+    });
+
+    // Close EOF on FFmpeg stdin so it immediately flushes the container trailer (moov atom)
+    let _ = stdin.shutdown().await;
+    drop(stdin);
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| HlsDownloadError::Failed(format!("Attente FFmpeg impossible : {e}")))?;
+    let stderr_text = match stderr_handle {
+        Some(h) => h.await.unwrap_or_default(),
+        None => String::new(),
+    };
+
+    if !status.success() || !out_path.is_file() {
+        let _ = std::fs::remove_file(out_path);
+        return Err(HlsDownloadError::Failed(if stderr_text.is_empty() {
+            "Échec de la finalisation FFmpeg en streaming.".to_string()
+        } else {
+            format!("Échec FFmpeg en streaming : {stderr_text}")
+        }));
+    }
+
+    let remux_elapsed = finalize_start.elapsed();
+
+    Ok(HlsDownloadResult {
+        output_path: out_path.to_path_buf(),
+        downloaded_bytes,
+        total_segments: total_segs,
+        duration_secs: playlist.total_duration,
+        download_elapsed,
+        remux_elapsed,
+    })
+}
+
 /// High-speed native Rust HLS downloader + FFmpeg remuxer.
 /// Supports both muxed VOD HLS playlists (e.g. Sharecloudy `.ts`) and demuxed master playlists
 /// with separate video + audio renditions (e.g. Vidzy/Coflix), with automatic proxy unwrapping,
@@ -924,6 +1215,35 @@ where
         .unwrap_or(0.0);
 
     let on_progress = Arc::new(on_progress);
+    let ext = format.trim().to_ascii_lowercase();
+    let out_path = staging_dir.join(format!("{output_stem}.{ext}"));
+
+    // Fast path: single-track MPEG-TS HLS -> stream segments live into FFmpeg's `pipe:0`
+    // so container remuxing happens concurrently with network I/O (zero intermediate `.ts`
+    // file on disk and near-instant container finalization at EOF).
+    let can_pipe_live = audio_pl_opt.is_none()
+        && video_pl_opt.as_ref().is_some_and(|pl| !pl.is_fmp4 && pl.init_segment_url.is_none())
+        && (is_audio_mode || ext != "webm");
+
+    if can_pipe_live {
+        if let Some(ref v_pl) = video_pl_opt {
+            return download_mpegts_piped_to_ffmpeg(
+                client,
+                v_pl,
+                effective_referer.as_deref(),
+                is_audio_mode,
+                &ext,
+                quality,
+                &out_path,
+                ffmpeg_path,
+                concurrency,
+                cancel_flag,
+                on_progress,
+            )
+            .await;
+        }
+    }
+
     let global_completed = Arc::new(AtomicUsize::new(0));
     let global_bytes = Arc::new(AtomicU64::new(0));
     let dl_start = Instant::now();
@@ -1038,8 +1358,6 @@ where
     });
 
     let remux_start = Instant::now();
-    let ext = format.trim().to_ascii_lowercase();
-    let out_path = staging_dir.join(format!("{output_stem}.{ext}"));
 
     let run_remux = |use_aac_bsf: bool| {
         let mut cmd = hidden_tokio_command(ffmpeg_path);
