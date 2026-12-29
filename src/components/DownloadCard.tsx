@@ -505,7 +505,9 @@ export const DownloadCard = memo(function DownloadCard({
             {sizeLabel && (
               <>
                 <img src={dotMuted} alt="" width={4} height={4} className="download-spec-dot" />
-                <span className="download-spec-item">{sizeLabel}</span>
+                <span className="download-spec-item">
+                  {isCompleted ? sizeLabel : `~${sizeLabel}`}
+                </span>
               </>
             )}
 

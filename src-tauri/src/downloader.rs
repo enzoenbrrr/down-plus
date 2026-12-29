@@ -666,8 +666,10 @@ impl DownloadManager {
                             format!("{:.0} KiB/s", prog.speed_bps / 1024.0)
                         });
                         item.eta = prog.eta_secs.and_then(|s| format_eta_seconds(s as f64));
-                        if let Some(est) = prog.total_estimated_bytes {
-                            item.file_size = Some(est);
+                        if item.file_size.is_none() {
+                            if let Some(est) = prog.total_estimated_bytes {
+                                item.file_size = Some(est);
+                            }
                         }
                     }
                     self.upsert_and_emit(&app, &item, false).await;
@@ -1198,21 +1200,24 @@ impl DownloadManager {
                         }
                     }
 
-                    // Track live total download bytes reported by yt-dlp across streams
-                    if let Some(stream_bytes) = parse_stream_total_bytes(&parts) {
-                        stream_totals.insert(stream_index, stream_bytes);
-                        if item.mode == "video" {
-                            let summed: u64 = stream_totals.values().sum();
-                            let combined = if stream_totals.len() == 1 {
-                                summed.saturating_add(estimated_audio_bytes.unwrap_or(0))
+                    // Lock estimated download size once (never fluctuate mid-download); exact disk size
+                    // replaces it automatically upon completion via fs::metadata(&final_path).
+                    if item.file_size.is_none() {
+                        if let Some(stream_bytes) = parse_stream_total_bytes(&parts) {
+                            stream_totals.insert(stream_index, stream_bytes);
+                            if item.mode == "video" {
+                                let summed: u64 = stream_totals.values().sum();
+                                let combined = if stream_totals.len() == 1 {
+                                    summed.saturating_add(estimated_audio_bytes.unwrap_or(0))
+                                } else {
+                                    summed
+                                };
+                                if combined > 0 {
+                                    item.file_size = Some(combined);
+                                }
                             } else {
-                                summed
-                            };
-                            if combined > 0 {
-                                item.file_size = Some(combined);
+                                item.file_size = Some(stream_bytes);
                             }
-                        } else if item.file_size.is_none() {
-                            item.file_size = Some(stream_bytes);
                         }
                     }
 
