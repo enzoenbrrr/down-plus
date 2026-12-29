@@ -714,36 +714,6 @@ impl DownloadManager {
         let mut native_fast_result = native_hls_result;
         if native_fast_result.is_none() && !is_hls_url(&effective_url) {
             if let Some(ref ff) = ffmpeg_path {
-                // If an instant YouTube InnerTube probe spawned a background stream warmup,
-                // join that in-flight task (or run it once if expired) so we always download
-                // with verified full-range URLs (zero PO-token 403) without spawning yt-dlp twice.
-                if crate::youtube::extract_youtube_video_id(&effective_url).is_some()
-                    && crate::http_range::get_cached_probed_http_formats(&effective_url).is_none()
-                    && crate::http_range::get_cached_probed_http_formats(&clean_input_url(
-                        &effective_url,
-                    ))
-                    .is_none()
-                {
-                    item.status = "fetching_info".to_string();
-                    item.stage_label = Some("Préparation du flux rapide...".to_string());
-                    self.upsert_and_emit(&app, &item, false).await;
-
-                    if !await_youtube_stream_warmup(&effective_url).await {
-                        let _ = probe_ytdlp_json_and_cache(
-                            &ytdlp_path,
-                            Some(ff.as_path()),
-                            &settings,
-                            &effective_url,
-                            false,
-                        )
-                        .await;
-                    }
-                    if self.is_cancelled(&item.id).await {
-                        self.cleanup_download_staging(&item.id, &staging_dir).await;
-                        return;
-                    }
-                }
-
                 for http_attempt in 0..2u8 {
                     if self.is_cancelled(&item.id).await {
                         self.cleanup_download_staging(&item.id, &staging_dir).await;
@@ -995,32 +965,7 @@ impl DownloadManager {
                     return;
                 };
 
-                // If the user explicitly requested a lower resolution or framerate than any native
-                // stream available on the server (e.g. 720p / 30 IPS on a 1080p 50fps-only source),
-                // cleanly downscale / cap FPS with FFmpeg before embedding cover art.
-                if item.mode == "video" {
-                    if let Some(ref ff) = ffmpeg_path {
-                        let mtime_before = fs::metadata(&staged_file)
-                            .and_then(|m| m.modified())
-                            .ok();
-                        self.maybe_conform_downloaded_video(
-                            &app,
-                            &mut item,
-                            &settings,
-                            &staging_dir,
-                            &staged_file,
-                            ff,
-                        )
-                        .await;
-                        let mtime_after = fs::metadata(&staged_file)
-                            .and_then(|m| m.modified())
-                            .ok();
-                        if mtime_before != mtime_after {
-                            cover_already_embedded = false;
-                        }
-                    }
-                }
-
+                // Stream-native only: never re-encode downloaded video at the end.
                 if self.is_cancelled(&item.id).await {
                     self.cleanup_download_staging(&item.id, &staging_dir).await;
                     return;
@@ -1098,23 +1043,6 @@ impl DownloadManager {
                             .await
                         {
                             Ok(staged_path) => {
-                                if self.is_cancelled(&item.id).await {
-                                    self.cleanup_download_staging(&item.id, &staging_dir).await;
-                                    return;
-                                }
-
-                                if item.mode == "video" {
-                                    self.maybe_conform_downloaded_video(
-                                        &app,
-                                        &mut item,
-                                        &settings,
-                                        &staging_dir,
-                                        &staged_path,
-                                        ff,
-                                    )
-                                    .await;
-                                }
-
                                 if self.is_cancelled(&item.id).await {
                                     self.cleanup_download_staging(&item.id, &staging_dir).await;
                                     return;
@@ -1498,220 +1426,6 @@ impl DownloadManager {
                 .or_else(|| last_errs.last().cloned())
                 .unwrap_or_else(|| "Échec du téléchargement avec yt-dlp.".to_string());
             Err(best_msg.replace("ERROR:", "").trim().to_string())
-        }
-    }
-
-    async fn maybe_conform_downloaded_video(
-        &self,
-        app: &AppHandle,
-        item: &mut DownloadItem,
-        settings: &AppSettings,
-        staging_dir: &Path,
-        staged_file: &Path,
-        ffmpeg_path: &Path,
-    ) {
-        let target_h = target_max_height_for_quality(&item.quality);
-        let target_fps = target_max_fps_for_label(&item.fps);
-        if target_h.is_none() && target_fps.is_none() {
-            return;
-        }
-
-        let Some((actual_w, actual_h, actual_fps)) =
-            probe_local_video_dims_fps(staged_file, Some(ffmpeg_path)).await
-        else {
-            return;
-        };
-
-        let (scale_to_h, cap_to_fps) = compute_needed_video_conform(
-            actual_w,
-            actual_h,
-            actual_fps,
-            target_h,
-            target_fps,
-        );
-        if scale_to_h.is_none() && cap_to_fps.is_none() {
-            return;
-        }
-
-        let ext = staged_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .unwrap_or_else(|| item.format.to_lowercase());
-        let tmp_out = staging_dir.join(format!(".conform-{}.{ext}", Uuid::new_v4()));
-
-        let threads = if settings.multithreading_enabled {
-            settings.thread_count.clamp(1, 32)
-        } else {
-            1
-        };
-        let total_secs = item.meta.duration_secs.unwrap_or(0.0);
-        let file_bytes = fs::metadata(staged_file).map(|m| m.len()).unwrap_or(0);
-
-        item.status = "encoding".to_string();
-        item.progress = 0.0;
-        item.stage_label = Some("Encodage FFmpeg...".to_string());
-        item.speed = None;
-        item.eta = None;
-        self.upsert_and_emit(app, item, false).await;
-
-        let is_portrait = matches!((actual_w, actual_h), (Some(w), Some(h)) if h > w);
-
-        // Try fast audio stream copy first; if container/codec rejects copy (e.g. Opus in MP4), retry with AAC
-        let audio_modes: &[bool] = if ext == "webm" { &[false] } else { &[true, false] };
-        let mut conform_ok = false;
-
-        for &copy_audio in audio_modes {
-            if self.is_cancelled(&item.id).await {
-                let _ = fs::remove_file(&tmp_out);
-                return;
-            }
-            let _ = fs::remove_file(&tmp_out);
-
-            let mut cmd = hidden_tokio_command(ffmpeg_path);
-            cmd.args(["-y", "-nostdin", "-threads", &threads.to_string(), "-i"]);
-            cmd.arg(staged_file);
-            cmd.args(["-map", "0:V:0", "-map", "0:a:0?"]);
-
-            if let Some(th) = scale_to_h {
-                let tw = ((th * 16) / 9) & !1;
-                let vf = if is_portrait {
-                    format!(
-                        "scale='min(iw,{th})':'min(ih,{tw})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos"
-                    )
-                } else {
-                    format!(
-                        "scale='min(iw,{tw})':'min(ih,{th})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos"
-                    )
-                };
-                cmd.args(["-vf", &vf]);
-            }
-            if let Some(tf) = cap_to_fps {
-                cmd.args(["-r", &tf.to_string()]);
-            }
-
-            if ext == "webm" {
-                cmd.args([
-                    "-c:v",
-                    "libvpx-vp9",
-                    "-crf",
-                    "30",
-                    "-b:v",
-                    "0",
-                    "-deadline",
-                    "realtime",
-                    "-cpu-used",
-                    "5",
-                    "-row-mt",
-                    "1",
-                    "-c:a",
-                    "libopus",
-                    "-b:a",
-                    "160k",
-                ]);
-            } else {
-                cmd.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "21",
-                    "-pix_fmt",
-                    "yuv420p",
-                ]);
-                if copy_audio {
-                    cmd.args(["-c:a", "copy"]);
-                } else {
-                    cmd.args(["-c:a", "aac", "-b:a", "192k"]);
-                }
-                if (ext == "mp4" || ext == "mov") && file_bytes <= 250 * 1024 * 1024 {
-                    cmd.args(["-movflags", "+faststart"]);
-                }
-            }
-
-            cmd.args(["-loglevel", "error", "-progress", "pipe:1", "-nostats"]);
-            cmd.arg(&tmp_out);
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-
-            let Ok(mut child) = cmd.spawn() else {
-                break;
-            };
-            if let Some(pid) = child.id() {
-                self.active_pids.lock().await.insert(item.id.clone(), pid);
-            }
-
-            let stdout = child.stdout.take();
-            let stderr_handle = child.stderr.take().map(|err| {
-                tokio::spawn(async move {
-                    let mut reader = BufReader::new(err).lines();
-                    while let Ok(Some(_)) = reader.next_line().await {}
-                })
-            });
-
-            let mut last_emit = Instant::now() - Duration::from_millis(200);
-            let mut current_out_secs = 0.0_f64;
-            let mut current_speed_mult: Option<f64> = None;
-
-            if let Some(out) = stdout {
-                let mut reader = BufReader::new(out).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if let Some(us_str) = line.strip_prefix("out_time_us=") {
-                        if let Ok(us) = us_str.trim().parse::<f64>() {
-                            if us >= 0.0 {
-                                current_out_secs = us / 1_000_000.0;
-                                if total_secs > 0.0 {
-                                    item.progress = ((current_out_secs / total_secs) * 100.0)
-                                        .clamp(0.0, 99.1);
-                                }
-                            }
-                        }
-                    } else if let Some(speed_str) = line.strip_prefix("speed=") {
-                        if let Some(mult) = parse_ffmpeg_speed_multiplier(speed_str) {
-                            current_speed_mult = Some(mult);
-                            item.speed = Some(format!("{mult:.1}x"));
-                        }
-                    } else if line.starts_with("progress=") {
-                        if total_secs > 0.0 {
-                            if let Some(mult) = current_speed_mult {
-                                let rem = (total_secs - current_out_secs).max(0.0) / mult;
-                                item.eta = format_eta_seconds(rem);
-                            }
-                        }
-                        if line.trim() == "progress=end" {
-                            item.progress = item.progress.max(99.1);
-                        }
-                        if last_emit.elapsed().as_millis() >= 140 {
-                            last_emit = Instant::now();
-                            self.upsert_and_emit(app, item, false).await;
-                        }
-                    }
-                }
-            }
-
-            let status = child.wait().await;
-            if let Some(h) = stderr_handle {
-                let _ = h.await;
-            }
-            self.active_pids.lock().await.remove(&item.id);
-
-            if status.map(|s| s.success()).unwrap_or(false)
-                && tmp_out.is_file()
-                && fs::metadata(&tmp_out).map(|m| m.len() > 0).unwrap_or(false)
-            {
-                let _ = fs::remove_file(staged_file);
-                let _ = fs::rename(&tmp_out, staged_file);
-                conform_ok = true;
-                break;
-            }
-            let _ = fs::remove_file(&tmp_out);
-        }
-
-        if conform_ok {
-            item.progress = item.progress.max(99.1);
-            item.speed = None;
-            item.eta = None;
-            self.upsert_and_emit(app, item, false).await;
         }
     }
 
@@ -3729,95 +3443,13 @@ fn friendly_probe_error(raw: &str) -> String {
     }
 }
 
-static YT_STREAM_WARMUPS: std::sync::OnceLock<
-    std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<bool>>>,
-> = std::sync::OnceLock::new();
-
-fn yt_stream_warmups(
-) -> &'static std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<bool>>> {
-    YT_STREAM_WARMUPS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
-}
-
-/// Spawns a deduplicated silent background `yt-dlp --dump-single-json` warmup right after
-/// an instant InnerTube YouTube preview so verified full-range `googlevideo.com` URLs are
-/// already cached in `http_range` by the time the user clicks Download.
-fn spawn_youtube_stream_warmup(
-    url: &str,
-    ytdlp_path: &Path,
-    ffmpeg_path: Option<&Path>,
-    settings: &AppSettings,
-) {
-    let key = clean_input_url(url);
-    if crate::http_range::get_cached_probed_http_formats(&key).is_some() {
-        return;
-    }
-
-    let tx = {
-        let Ok(mut map) = yt_stream_warmups().lock() else {
-            return;
-        };
-        if let Some(existing) = map.get(&key) {
-            if !*existing.borrow() {
-                return; // already warming up
-            }
-        }
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        map.insert(key.clone(), rx);
-        tx
-    };
-
-    let ytdlp_c = ytdlp_path.to_path_buf();
-    let ffmpeg_c = ffmpeg_path.map(Path::to_path_buf);
-    let settings_c = settings.clone();
-    let raw_url_c = url.to_string();
-
-    tokio::spawn(async move {
-        let _ = probe_ytdlp_json_and_cache(
-            &ytdlp_c,
-            ffmpeg_c.as_deref(),
-            &settings_c,
-            &raw_url_c,
-            false,
-        )
-        .await;
-        let _ = tx.send(true);
-        if let Ok(mut map) = yt_stream_warmups().lock() {
-            map.remove(&key);
-        }
-    });
-}
-
-async fn await_youtube_stream_warmup(url: &str) -> bool {
-    let key = clean_input_url(url);
-    if crate::http_range::get_cached_probed_http_formats(&key).is_some()
-        || crate::http_range::get_cached_probed_http_formats(url).is_some()
-    {
-        return true;
-    }
-
-    let rx_opt = yt_stream_warmups()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(&key).cloned());
-    if let Some(mut rx) = rx_opt {
-        let _ = tokio::time::timeout(
-            Duration::from_secs(20),
-            rx.wait_for(|&done| done),
-        )
-        .await;
-        return crate::http_range::get_cached_probed_http_formats(&key).is_some()
-            || crate::http_range::get_cached_probed_http_formats(url).is_some();
-    }
-    false
-}
-
-async fn probe_ytdlp_json_and_cache(
+async fn probe_media_metadata_with_err(
     ytdlp_path: &Path,
     ffmpeg_path: Option<&Path>,
     settings: &AppSettings,
     url: &str,
     use_403_fallback: bool,
-) -> Result<Value, String> {
+) -> Result<ProbedInfo, String> {
     let mut cmd = hidden_tokio_command(ytdlp_path);
     cmd.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
     cmd.args([
@@ -3856,55 +3488,13 @@ async fn probe_ytdlp_json_and_cache(
     let json: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Réponse de métadonnées invalide renvoyée par yt-dlp.".to_string())?;
 
+    // Cache direct HTTP(S) stream URLs & headers for our native multi-connection HTTP Range engine
     let direct_http_formats = crate::http_range::extract_direct_http_formats(&json);
     if !direct_http_formats.is_empty() {
         let cleaned_key = clean_input_url(url);
         crate::http_range::cache_probed_http_formats(url, direct_http_formats.clone());
         if cleaned_key != url {
             crate::http_range::cache_probed_http_formats(&cleaned_key, direct_http_formats);
-        }
-    }
-    Ok(json)
-}
-
-async fn probe_media_metadata_with_err(
-    ytdlp_path: &Path,
-    ffmpeg_path: Option<&Path>,
-    settings: &AppSettings,
-    url: &str,
-    use_403_fallback: bool,
-) -> Result<ProbedInfo, String> {
-    // Ultra-fast native Rust YouTube extractor (InnerTube API: ~100-300ms instead of ~6-9s
-    // via yt-dlp + Python + Deno). Immediately populates the preload card with full metadata,
-    // qualities, FPS, and sizes, while silently warming up verified full-range Deno stream URLs
-    // in the background (avoids YouTube IOS PO-token 403 on multi-GB downloads).
-    if !use_403_fallback && crate::youtube::extract_youtube_video_id(url).is_some() {
-        match crate::youtube::probe_youtube_innertube_json(url).await {
-            Ok(json) => {
-                spawn_youtube_stream_warmup(url, ytdlp_path, ffmpeg_path, settings);
-                return Ok(parse_probed_info_from_json(url, &json, false));
-            }
-            Err(e) => {
-                eprintln!("[DOWN+ youtube] InnerTube fallback vers yt-dlp : {e}");
-            }
-        }
-    }
-
-    let json =
-        probe_ytdlp_json_and_cache(ytdlp_path, ffmpeg_path, settings, url, use_403_fallback)
-            .await?;
-    Ok(parse_probed_info_from_json(url, &json, false))
-}
-
-fn parse_probed_info_from_json(url: &str, json: &Value, cache_direct_streams: bool) -> ProbedInfo {
-    if cache_direct_streams {
-        let direct_http_formats = crate::http_range::extract_direct_http_formats(json);
-        if !direct_http_formats.is_empty() {
-            let cleaned_key = clean_input_url(url);
-            crate::http_range::cache_probed_http_formats(url, direct_http_formats.clone());
-            if cleaned_key != url {
-                crate::http_range::cache_probed_http_formats(&cleaned_key, direct_http_formats);
-            }
         }
     }
 
@@ -3976,7 +3566,7 @@ fn parse_probed_info_from_json(url: &str, json: &Value, cache_direct_streams: bo
         .map(String::from);
 
     let (available_qualities, available_fps, fps_by_quality) =
-        extract_available_video_options(json);
+        extract_available_video_options(&json);
     let max_quality = available_qualities.first().cloned();
     let max_fps = max_quality
         .as_ref()
@@ -3985,13 +3575,13 @@ fn parse_probed_info_from_json(url: &str, json: &Value, cache_direct_streams: bo
         .cloned()
         .or_else(|| available_fps.first().cloned());
     let (video_sizes, audio_sizes) = extract_estimated_sizes(
-        json,
+        &json,
         duration_secs,
         max_quality.as_deref(),
         max_fps.as_deref(),
     );
 
-    ProbedInfo {
+    Ok(ProbedInfo {
         title,
         thumbnail,
         meta: MediaMeta {
@@ -4011,7 +3601,7 @@ fn parse_probed_info_from_json(url: &str, json: &Value, cache_direct_streams: bo
         max_fps,
         video_sizes,
         audio_sizes,
-    }
+    })
 }
 
 /// Computes the standard 16:9-equivalent quality height for any aspect ratio so cropped
@@ -4376,118 +3966,6 @@ fn resolve_probed_estimated_size(
         .get(quality)
         .or_else(|| video_sizes.get("Max"))
         .copied()
-}
-
-async fn probe_local_video_dims_fps(
-    file: &Path,
-    ffmpeg_path: Option<&Path>,
-) -> Option<(Option<u32>, Option<u32>, Option<f64>)> {
-    let ffprobe_path = resolve_binary("ffprobe", None)
-        .map(|b| b.path)
-        .or_else(|| {
-            ffmpeg_path.and_then(|ff| {
-                let sibling = ff
-                    .parent()?
-                    .join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
-                sibling.is_file().then_some(sibling)
-            })
-        })?;
-
-    let mut cmd = hidden_tokio_command(&ffprobe_path);
-    cmd.args([
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,avg_frame_rate,r_frame_rate,disposition",
-        "-of",
-        "json",
-    ]);
-    cmd.arg(file);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-
-    let output = tokio::time::timeout(Duration::from_secs(6), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let json: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let stream = json.get("streams")?.as_array()?.first()?;
-    if stream
-        .get("disposition")
-        .and_then(|d| d.get("attached_pic"))
-        .and_then(|v| v.as_u64())
-        == Some(1)
-    {
-        return None;
-    }
-    let w = stream.get("width").and_then(|v| v.as_u64()).map(|v| v as u32);
-    let h = stream.get("height").and_then(|v| v.as_u64()).map(|v| v as u32);
-    let parse_rate = |key: &str| -> Option<f64> {
-        let raw = stream.get(key)?.as_str()?;
-        let (num_s, den_s) = raw.split_once('/')?;
-        let num = num_s.parse::<f64>().ok()?;
-        let den = den_s.parse::<f64>().ok()?;
-        if den > 0.0 && num > 0.0 {
-            let fps = num / den;
-            (fps.is_finite() && (1.0..=240.0).contains(&fps)).then_some(fps)
-        } else {
-            None
-        }
-    };
-    let fps = parse_rate("avg_frame_rate").or_else(|| parse_rate("r_frame_rate"));
-    Some((w, h, fps))
-}
-
-fn target_max_height_for_quality(quality: &str) -> Option<u32> {
-    match quality.trim().to_uppercase().as_str() {
-        "8K" | "4320P" => Some(4320),
-        "4K" | "2160P" => Some(2160),
-        "2K" | "1440P" => Some(1440),
-        "HD" | "1080P" | "FHD" => Some(1080),
-        "720P" => Some(720),
-        "480P" => Some(480),
-        "360P" => Some(360),
-        "240P" => Some(240),
-        _ => None,
-    }
-}
-
-fn target_max_fps_for_label(fps: &str) -> Option<u32> {
-    let f_upper = fps.trim().to_uppercase();
-    if f_upper == "MAX" || f_upper == "AUTO" || f_upper == "AUDIO" || f_upper.is_empty() {
-        return None;
-    }
-    let parsed = fps_rank(&f_upper);
-    (parsed > 0).then_some(parsed)
-}
-
-fn compute_needed_video_conform(
-    actual_w: Option<u32>,
-    actual_h: Option<u32>,
-    actual_fps: Option<f64>,
-    target_h: Option<u32>,
-    target_fps: Option<u32>,
-) -> (Option<u32>, Option<u32>) {
-    let actual_eff = match (actual_w, actual_h) {
-        (Some(w), Some(h)) if w > 0 && h > 0 => Some(effective_quality_height(w as u64, h as u64)),
-        (None, Some(h)) if h > 0 => Some(h as u64),
-        _ => None,
-    };
-    let actual_tier = actual_eff.map(|eff| quality_rank(height_to_quality_label(eff)));
-    let scale_to_h = match (actual_tier, target_h) {
-        // Never trigger a slow FFmpeg re-encode when the video is already at or below the requested quality tier
-        (Some(cur_tier), Some(th)) if cur_tier > th => Some(th),
-        _ => None,
-    };
-    let cap_to_fps = match (actual_fps, target_fps) {
-        (Some(cur), Some(tf)) if cur.is_finite() && cur > (tf as f64) + 1.5 => Some(tf),
-        _ => None,
-    };
-    (scale_to_h, cap_to_fps)
 }
 
 fn build_video_format_selector(quality: &str, fps: &str, ext: &str) -> String {
@@ -4918,37 +4396,11 @@ mod tests {
     }
 
     #[test]
-    fn detects_when_downloaded_video_needs_downscale_or_fps_cap() {
-        // 1080p 50fps source, user requests 720p 30 IPS -> needs both downscale and fps cap
-        assert_eq!(
-            compute_needed_video_conform(Some(1920), Some(1080), Some(50.0), Some(720), Some(30)),
-            (Some(720), Some(30))
-        );
-        // 1080p 50fps source, user requests HD 24 IPS -> only fps cap
-        assert_eq!(
-            compute_needed_video_conform(Some(1920), Some(1080), Some(50.0), Some(1080), Some(24)),
-            (None, Some(24))
-        );
-        // 1080p 50fps source, user requests HD 50 IPS -> no re-encode needed
-        assert_eq!(
-            compute_needed_video_conform(Some(1920), Some(1080), Some(50.0), Some(1080), Some(50)),
-            (None, None)
-        );
-        // Portrait 1080x1920 60fps source, user requests 480p Max -> downscale short side to 480
-        assert_eq!(
-            compute_needed_video_conform(Some(1080), Some(1920), Some(60.0), Some(480), None),
-            (Some(480), None)
-        );
-        // Cinemascope 1080p film (1916x956 @ 24fps, 2:1 cropped): classified as HD (1080p),
-        // so requesting HD / 24 IPS triggers ZERO re-encode (instant remux)!
+    fn classifies_cinemascope_and_standard_dimensions_into_native_tiers() {
         assert_eq!(height_to_quality_label(effective_quality_height(1916, 956)), "HD");
         assert_eq!(height_to_quality_label(effective_quality_height(1920, 800)), "HD");
         assert_eq!(height_to_quality_label(effective_quality_height(3840, 1600)), "4K");
         assert_eq!(height_to_quality_label(effective_quality_height(1280, 534)), "720p");
-        assert_eq!(
-            compute_needed_video_conform(Some(1916), Some(956), Some(24.0), Some(1080), Some(24)),
-            (None, None)
-        );
     }
 
     #[test]

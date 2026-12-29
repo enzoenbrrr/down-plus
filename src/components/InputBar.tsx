@@ -84,9 +84,6 @@ const QUALITY_RANK: Record<string, number> = {
   "240P": 240,
 };
 
-const STANDARD_LOWER_QUALITIES = ["4K", "2K", "HD", "720p", "480p", "360p"] as const;
-const STANDARD_LOWER_FPS = ["60 IPS", "30 IPS", "24 IPS"] as const;
-
 function getQualityRank(label: string): number {
   return QUALITY_RANK[label.toUpperCase()] ?? 0;
 }
@@ -96,31 +93,16 @@ function getFpsRank(label: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Merges detected native qualities with standard lower resolution tiers below the video's max. */
-function buildExpandedQualities(
-  detected: string[] | null | undefined,
-  maxQuality: string | null | undefined
-): string[] | null {
+/** Returns ONLY the native qualities actually offered by the stream, sorted highest first. */
+function getNativeQualities(detected: string[] | null | undefined): string[] | null {
   if (!detected || detected.length === 0) return null;
-  const maxRank = Math.max(
-    getQualityRank(maxQuality ?? ""),
-    ...detected.map((q) => getQualityRank(q))
-  );
-  const set = new Set<string>(detected);
-  for (const q of STANDARD_LOWER_QUALITIES) {
-    const r = getQualityRank(q);
-    if (r > 0 && r < maxRank) {
-      set.add(q);
-    }
-  }
-  return Array.from(set).sort((a, b) => getQualityRank(b) - getQualityRank(a));
+  return Array.from(new Set(detected)).sort((a, b) => getQualityRank(b) - getQualityRank(a));
 }
 
-/** Merges detected native framerates with standard lower tiers (e.g. 30 IPS, 24 IPS) below max. */
-function buildExpandedFps(
+/** Returns ONLY the native framerates actually offered by the stream, sorted highest first. */
+function getNativeFps(
   detectedForQuality: string[] | null | undefined,
-  allDetectedFps: string[] | null | undefined,
-  maxFps: string | null | undefined
+  allDetectedFps: string[] | null | undefined
 ): string[] | null {
   const pool =
     detectedForQuality && detectedForQuality.length > 0
@@ -129,15 +111,7 @@ function buildExpandedFps(
         ? allDetectedFps
         : null;
   if (!pool) return null;
-  const maxRank = Math.max(getFpsRank(maxFps ?? ""), ...pool.map((f) => getFpsRank(f)));
-  const set = new Set<string>(pool);
-  for (const f of STANDARD_LOWER_FPS) {
-    const r = getFpsRank(f);
-    if (r > 0 && r < maxRank) {
-      set.add(f);
-    }
-  }
-  return Array.from(set).sort((a, b) => getFpsRank(b) - getFpsRank(a));
+  return Array.from(new Set(pool)).sort((a, b) => getFpsRank(b) - getFpsRank(a));
 }
 
 function cleanUrl(raw: string): string {
@@ -1006,7 +980,7 @@ export const InputBar = memo(function InputBar({
     }
   }, [probeError, trimmed]);
 
-  const realQualities = buildExpandedQualities(probed?.availableQualities, probed?.maxQuality);
+  const realQualities = getNativeQualities(probed?.availableQualities);
 
   const qualityChoices: string[] = realQualities
     ? ["Max", ...realQualities]
@@ -1020,11 +994,7 @@ export const InputBar = memo(function InputBar({
       ? probed.fpsByQuality[effectiveQualityForFps]
       : null;
 
-  const realFpsForQuality = buildExpandedFps(
-    detectedFpsForQuality,
-    probed?.availableFps,
-    (detectedFpsForQuality && detectedFpsForQuality[0]) || probed?.maxFps
-  );
+  const realFpsForQuality = getNativeFps(detectedFpsForQuality, probed?.availableFps);
 
   const fpsChoices: string[] = realFpsForQuality
     ? ["Max", ...realFpsForQuality]
@@ -1074,19 +1044,18 @@ export const InputBar = memo(function InputBar({
       setQueuedEpisodeIds(new Set());
       setPartialProbe(null);
       setProbeError(null);
-      const expandedQ = buildExpandedQualities(result.availableQualities, result.maxQuality);
-      if (expandedQ && expandedQ.length > 0) {
-        const nextQ = pickClosestOption(quality, expandedQ, getQualityRank);
+      const nativeQ = getNativeQualities(result.availableQualities);
+      if (nativeQ && nativeQ.length > 0) {
+        const nextQ = pickClosestOption(quality, nativeQ, getQualityRank);
         setActiveQuality(nextQ);
 
         const lookupQ = nextQ === "Max" ? result.maxQuality : nextQ;
-        const expandedF = buildExpandedFps(
+        const nativeF = getNativeFps(
           lookupQ ? result.fpsByQuality[lookupQ] : null,
-          result.availableFps,
-          (lookupQ && result.fpsByQuality[lookupQ]?.[0]) || result.maxFps
+          result.availableFps
         );
-        if (expandedF && expandedF.length > 0) {
-          const nextF = pickClosestOption(fps, expandedF, getFpsRank);
+        if (nativeF && nativeF.length > 0) {
+          const nextF = pickClosestOption(fps, nativeF, getFpsRank);
           setActiveFps(nextF);
         }
       }
@@ -1272,13 +1241,12 @@ export const InputBar = memo(function InputBar({
       onChangeQuality(nextQ);
     } else if (activeFps !== "Max") {
       const lookupQ = nextQ === "Max" ? probed.maxQuality : nextQ;
-      const expandedF = buildExpandedFps(
+      const nativeF = getNativeFps(
         lookupQ ? probed.fpsByQuality[lookupQ] : null,
-        probed.availableFps,
-        (lookupQ && probed.fpsByQuality[lookupQ]?.[0]) || probed.maxFps
+        probed.availableFps
       );
-      if (expandedF && expandedF.length > 0) {
-        setActiveFps(pickClosestOption(activeFps, expandedF, getFpsRank));
+      if (nativeF && nativeF.length > 0) {
+        setActiveFps(pickClosestOption(activeFps, nativeF, getFpsRank));
       }
     }
     closePopover(qualityPopId);
@@ -1305,7 +1273,7 @@ export const InputBar = memo(function InputBar({
   }
 
   function resolveVideoDownloadSpecs(media: ProbedMedia) {
-    const expandedQ = buildExpandedQualities(media.availableQualities, media.maxQuality);
+    const nativeQ = getNativeQualities(media.availableQualities);
     const finalQuality =
       mode === "audio"
         ? isLosslessAudio
@@ -1313,15 +1281,14 @@ export const InputBar = memo(function InputBar({
           : audioBitrate
         : activeQuality === "Max"
           ? "Max"
-          : expandedQ && expandedQ.length > 0
-            ? pickClosestOption(activeQuality, expandedQ, getQualityRank)
+          : nativeQ && nativeQ.length > 0
+            ? pickClosestOption(activeQuality, nativeQ, getQualityRank)
             : activeQuality;
 
     const lookupQ = finalQuality === "Max" ? media.maxQuality : finalQuality;
-    const expandedF = buildExpandedFps(
+    const nativeF = getNativeFps(
       lookupQ ? media.fpsByQuality[lookupQ] : null,
-      media.availableFps,
-      (lookupQ && media.fpsByQuality[lookupQ]?.[0]) || media.maxFps
+      media.availableFps
     );
 
     const finalFps =
@@ -1329,8 +1296,8 @@ export const InputBar = memo(function InputBar({
         ? "Audio"
         : activeFps === "Max"
           ? "Max"
-          : expandedF && expandedF.length > 0
-            ? pickClosestOption(activeFps, expandedF, getFpsRank)
+          : nativeF && nativeF.length > 0
+            ? pickClosestOption(activeFps, nativeF, getFpsRank)
             : activeFps;
 
     return { finalQuality, finalFps };
