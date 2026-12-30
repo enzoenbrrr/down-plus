@@ -12,6 +12,7 @@ import { isActiveStatus } from "../utils/formatters";
 import { DownloadCard } from "./DownloadCard";
 import { HomeBackdrop } from "./HomeBackdrop";
 import { InputBar } from "./InputBar";
+import { PlaylistCard } from "./PlaylistCard";
 
 interface HomeViewProps {
   downloads: DownloadItem[];
@@ -38,7 +39,12 @@ interface HomeViewProps {
   onChangeFormat: (format: string) => void;
   onChangeAudioBitrate: (bitrate: string) => void;
   onStartDownload: (request: DownloadRequest) => Promise<void>;
+  onStartPlaylistDownloads: (
+    requests: DownloadRequest[],
+    playlistTitle?: string | null
+  ) => Promise<void>;
   onCancelDownload: (id: string) => void;
+  onCancelPlaylist: (playlistId: string) => void;
   onRemoveDownload: (id: string) => void;
   onRetryDownload: (item: DownloadItem) => void;
   onClearSessionCompleted: () => void;
@@ -46,6 +52,10 @@ interface HomeViewProps {
   onOpenFolder: (path: string, fallbackDir: string) => void;
   onNotifyError: (title: string, message: string) => void;
 }
+
+type HomeFeedEntry =
+  | { kind: "single"; key: string; item: DownloadItem }
+  | { kind: "playlist"; key: string; playlistId: string; items: DownloadItem[] };
 
 export function HomeView({
   downloads,
@@ -72,7 +82,9 @@ export function HomeView({
   onChangeFormat,
   onChangeAudioBitrate,
   onStartDownload,
+  onStartPlaylistDownloads,
   onCancelDownload,
+  onCancelPlaylist,
   onRemoveDownload,
   onRetryDownload,
   onClearSessionCompleted,
@@ -85,17 +97,56 @@ export function HomeView({
   const contentRef = useRef<HTMLDivElement>(null);
   useSmoothScroll(scrollRef, contentRef, downloads.length > 0);
 
-  const { inProgressItems, completedItems } = useMemo(() => {
-    const active: DownloadItem[] = [];
-    const done: DownloadItem[] = [];
+  const { inProgressEntries, completedEntries } = useMemo(() => {
+    const playlistGroups = new Map<string, DownloadItem[]>();
     for (const item of downloads) {
-      if (item.status === "completed") {
-        done.push(item);
-      } else if (isActiveStatus(item.status) || item.status === "error" || item.status === "cancelled") {
-        active.push(item);
+      if (item.playlistId) {
+        const list = playlistGroups.get(item.playlistId) ?? [];
+        list.push(item);
+        playlistGroups.set(item.playlistId, list);
       }
     }
-    return { inProgressItems: active, completedItems: done };
+
+    const active: HomeFeedEntry[] = [];
+    const done: HomeFeedEntry[] = [];
+    const emittedPlaylists = new Set<string>();
+
+    for (const item of downloads) {
+      const pid = item.playlistId;
+      if (pid) {
+        const group = playlistGroups.get(pid);
+        if (group && group.length > 1) {
+          if (emittedPlaylists.has(pid)) continue;
+          emittedPlaylists.add(pid);
+          const allCompleted = group.every((x) => x.status === "completed");
+          const entry: HomeFeedEntry = {
+            kind: "playlist",
+            key: `playlist-${pid}`,
+            playlistId: pid,
+            items: group,
+          };
+          if (allCompleted) {
+            done.push(entry);
+          } else {
+            active.push(entry);
+          }
+          continue;
+        }
+      }
+
+      const single: HomeFeedEntry = { kind: "single", key: item.id, item };
+      if (item.status === "completed") {
+        done.push(single);
+      } else if (
+        isActiveStatus(item.status) ||
+        item.status === "error" ||
+        item.status === "cancelled"
+      ) {
+        active.push(single);
+      }
+    }
+
+    return { inProgressEntries: active, completedEntries: done };
   }, [downloads]);
 
   const inputBarElement = (
@@ -121,6 +172,7 @@ export function HomeView({
       onChangeFormat={onChangeFormat}
       onChangeAudioBitrate={onChangeAudioBitrate}
       onSubmit={onStartDownload}
+      onSubmitPlaylist={onStartPlaylistDownloads}
       onError={onNotifyError}
     />
   );
@@ -143,39 +195,54 @@ export function HomeView({
     );
   }
 
+  const renderEntry = (entry: HomeFeedEntry, idx: number) => (
+    <div
+      key={entry.key}
+      className="kino-stagger-item"
+      style={{ "--stagger-index": Math.min(idx, 6) } as CSSProperties}
+    >
+      {entry.kind === "playlist" ? (
+        <PlaylistCard
+          playlistId={entry.playlistId}
+          items={entry.items}
+          onCancelItem={onCancelDownload}
+          onCancelPlaylist={onCancelPlaylist}
+          onRemoveItem={onRemoveDownload}
+          onRetryItem={onRetryDownload}
+          onOpenFile={onOpenFile}
+          onOpenFolder={onOpenFolder}
+        />
+      ) : (
+        <DownloadCard
+          item={entry.item}
+          onCancel={onCancelDownload}
+          onRemove={onRemoveDownload}
+          onRetry={onRetryDownload}
+          onOpenFile={onOpenFile}
+          onOpenFolder={onOpenFolder}
+        />
+      )}
+    </div>
+  );
+
   return (
     <section className="downloads-view" key="session-downloads" aria-label={t.home.ariaDownloads}>
       <div className="kino-fade-top" aria-hidden="true" />
 
       <div ref={scrollRef} className="downloads-scroll kino-scroll">
         <div ref={contentRef} className="downloads-column kino-view-enter">
-          {inProgressItems.length > 0 && (
+          {inProgressEntries.length > 0 && (
             <div className="downloads-section">
               <div className="downloads-section-head">
                 <h2 className="downloads-section-title">{t.home.inProgress}</h2>
               </div>
               <div className="downloads-list">
-                {inProgressItems.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="kino-stagger-item"
-                    style={{ "--stagger-index": Math.min(idx, 6) } as CSSProperties}
-                  >
-                    <DownloadCard
-                      item={item}
-                      onCancel={onCancelDownload}
-                      onRemove={onRemoveDownload}
-                      onRetry={onRetryDownload}
-                      onOpenFile={onOpenFile}
-                      onOpenFolder={onOpenFolder}
-                    />
-                  </div>
-                ))}
+                {inProgressEntries.map((entry, idx) => renderEntry(entry, idx))}
               </div>
             </div>
           )}
 
-          {completedItems.length > 0 && (
+          {completedEntries.length > 0 && (
             <div className="downloads-section">
               <div className="downloads-section-head">
                 <h2 className="downloads-section-title">{t.home.completed}</h2>
@@ -190,22 +257,7 @@ export function HomeView({
                 </div>
               </div>
               <div className="downloads-list">
-                {completedItems.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="kino-stagger-item"
-                    style={{ "--stagger-index": Math.min(idx, 6) } as CSSProperties}
-                  >
-                    <DownloadCard
-                      item={item}
-                      onCancel={onCancelDownload}
-                      onRemove={onRemoveDownload}
-                      onRetry={onRetryDownload}
-                      onOpenFile={onOpenFile}
-                      onOpenFolder={onOpenFolder}
-                    />
-                  </div>
-                ))}
+                {completedEntries.map((entry, idx) => renderEntry(entry, idx))}
               </div>
             </div>
           )}

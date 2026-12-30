@@ -13,6 +13,7 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onOpenGithub: () => void;
+  onOpenReleaseNotes: () => void;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -23,6 +24,7 @@ export const Sidebar = memo(function Sidebar({
   collapsed,
   onToggleCollapse,
   onOpenGithub,
+  onOpenReleaseNotes,
 }: SidebarProps) {
   const { t } = useI18n();
 
@@ -157,9 +159,17 @@ export const Sidebar = memo(function Sidebar({
             />
           </svg>
         </button>
-        <span className="kino-dev-version" aria-hidden={collapsed}>
+        <button
+          type="button"
+          className="kino-dev-version"
+          tabIndex={collapsed ? -1 : 0}
+          aria-hidden={collapsed}
+          title={t.nav.openReleaseNotes}
+          aria-label={t.nav.openReleaseNotes}
+          onClick={onOpenReleaseNotes}
+        >
           {t.nav.devVersion}
-        </span>
+        </button>
       </div>
     </aside>
   );

@@ -1,3 +1,4 @@
+pub mod coflix;
 mod colors;
 mod converter;
 pub mod downloader;
@@ -11,8 +12,8 @@ pub mod tools;
 
 use downloader::DownloadManager;
 use models::{
-    AppSettings, CardColors, ConversionRequest, DownloadItem, DownloadRequest, LocalMediaInfo,
-    ProbedMedia, ToolsStatus,
+    AppSettings, CardColors, CoflixServer, ConversionRequest, DownloadItem, DownloadRequest,
+    LocalMediaInfo, ProbedMedia, ToolsStatus,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -98,6 +99,64 @@ async fn start_download(
 ) -> Result<DownloadItem, String> {
     let settings = state.settings.read().await.clone();
     state.downloads.start_download(app, request, settings).await
+}
+
+#[tauri::command]
+async fn start_playlist_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    requests: Vec<DownloadRequest>,
+    playlist_title: Option<String>,
+) -> Result<Vec<DownloadItem>, String> {
+    let settings = state.settings.read().await.clone();
+    state
+        .downloads
+        .start_playlist_downloads(app, requests, playlist_title, settings)
+        .await
+}
+
+#[tauri::command]
+async fn cancel_playlist(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<(), String> {
+    state.downloads.cancel_playlist(&app, &playlist_id).await
+}
+
+#[tauri::command]
+async fn coflix_load_season_servers(
+    app: AppHandle,
+    page_url: String,
+    base_url: String,
+    post_id: i64,
+    tmdb_id: String,
+    season: u32,
+    episode_numbers: Vec<u32>,
+) -> Result<(), String> {
+    coflix::load_season_servers_cmd(
+        app,
+        page_url,
+        base_url,
+        post_id,
+        tmdb_id,
+        season,
+        episode_numbers,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn coflix_resolve_episode_servers(
+    base_url: String,
+    post_id: i64,
+    tmdb_id: String,
+    season: u32,
+    episode: u32,
+    tid: i64,
+) -> Result<(i64, Vec<CoflixServer>), String> {
+    coflix::resolve_single_episode_servers_cmd(base_url, post_id, tmdb_id, season, episode, tid)
+        .await
 }
 
 #[tauri::command]
@@ -363,6 +422,10 @@ pub fn run() {
             probe_local_media,
             extract_thumbnail_colors,
             start_download,
+            start_playlist_downloads,
+            cancel_playlist,
+            coflix_load_season_servers,
+            coflix_resolve_episode_servers,
             start_conversion,
             cancel_download,
             remove_download,

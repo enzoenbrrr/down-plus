@@ -111,6 +111,83 @@ export interface ProbeEpisodeMeta {
   done: boolean;
 }
 
+export interface CoflixServer {
+  index: number;
+  sourceGroup: number;
+  host: string;
+  language: string;
+  direct: boolean;
+  active: boolean;
+  top: boolean;
+  mode?: string | null;
+  streamType?: string | null;
+}
+
+export interface CoflixEpisode {
+  episodeId: number;
+  season: number;
+  number: number;
+  title: string;
+  slug: string;
+  url: string;
+  releaseDate?: string | null;
+  image?: string | null;
+  servers: CoflixServer[];
+  serversLoaded: boolean;
+  resolveError?: string | null;
+}
+
+export interface CoflixSeason {
+  number: number;
+  episodeCount: number;
+  episodes: CoflixEpisode[];
+  idsLoaded: boolean;
+}
+
+export interface CoflixResolveSpec {
+  baseUrl: string;
+  tmdbId: string;
+  mediaType: "movie" | "tv";
+  year?: string | null;
+  postId: number;
+  season: number;
+  episode: number;
+  tid: number;
+  serverIndex?: number | null;
+  serverHost?: string | null;
+  serverLang?: string | null;
+  serverSrc?: number | null;
+}
+
+export interface CoflixMediaData {
+  baseUrl: string;
+  postId: number;
+  tmdbId: string;
+  mediaType: string;
+  slug: string;
+  originalTitle?: string | null;
+  rating?: number | null;
+  genres: string[];
+  cast: string[];
+  description?: string | null;
+  backdrop?: string | null;
+  seasonCount: number;
+  episodeCount: number;
+  initialSeason?: number | null;
+  initialEpisode?: number | null;
+  servers: CoflixServer[];
+  seasons: CoflixSeason[];
+}
+
+export interface CoflixEpisodeServersEvent {
+  url: string;
+  season: number;
+  episode: number;
+  episodeId: number;
+  servers: CoflixServer[];
+  error?: string | null;
+}
+
 export interface ProbedMedia {
   url: string;
   title: string;
@@ -127,6 +204,7 @@ export interface ProbedMedia {
   referer?: string | null;
   customFilename?: string | null;
   episodes?: ProbedEpisode[];
+  coflix?: CoflixMediaData | null;
 }
 
 export interface ProbePartial {
@@ -178,6 +256,14 @@ export interface DownloadRequest {
   quality: string;
   fps: string;
   probed?: ProbedMedia | null;
+  playlistId?: string | null;
+  playlistTitle?: string | null;
+  playlistIndex?: number | null;
+  playlistTotal?: number | null;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  serverLabel?: string | null;
+  coflix?: CoflixResolveSpec | null;
 }
 
 export interface MediaMeta {
@@ -224,6 +310,14 @@ export interface DownloadItem {
   customFilename?: string | null;
   jobKind?: "download" | "convert" | null;
   saveNextToSource?: boolean | null;
+  playlistId?: string | null;
+  playlistTitle?: string | null;
+  playlistIndex?: number | null;
+  playlistTotal?: number | null;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  serverLabel?: string | null;
+  coflix?: CoflixResolveSpec | null;
   createdAt: string;
   completedAt: string | null;
 }

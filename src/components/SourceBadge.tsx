@@ -31,6 +31,7 @@ const BRAND_CASING: Record<string, string> = {
   "dailymotion.com": "Dailymotion",
   "soundcloud.com": "SoundCloud",
   "sharecloudy.com": "Sharecloudy",
+  "coflix.red": "Coflix",
   "twitch.tv": "Twitch",
   "vimeo.com": "Vimeo",
   "x.com": "X",
@@ -58,6 +59,7 @@ function canonicalizeDomain(host: string): string {
   if (host.endsWith(".tiktok.com")) return "tiktok.com";
   if (host.endsWith(".dailymotion.com")) return "dailymotion.com";
   if (host.endsWith(".sharecloudy.com")) return "sharecloudy.com";
+  if (/^(?:[a-z0-9-]+\.)?coflix\.[a-z]{2,10}$/i.test(host)) return "coflix.red";
   return host;
 }
 
@@ -100,6 +102,8 @@ function resolveSourceInfo(
   let rawHost = isStreamUrl && refHost ? refHost : urlHost ?? refHost;
   if (!rawHost && extLower.includes("sharecloudy")) {
     rawHost = "sharecloudy.com";
+  } else if (!rawHost && extLower.includes("coflix")) {
+    rawHost = "coflix.red";
   }
 
   if (!rawHost) {

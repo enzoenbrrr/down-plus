@@ -1,6 +1,8 @@
 use crate::hls::HlsCoverSpec;
 use crate::tools::hidden_tokio_command;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_RANGE, RANGE, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, CONTENT_RANGE, CONTENT_TYPE, RANGE, USER_AGENT,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -25,6 +27,7 @@ pub fn http_range_client() -> &'static reqwest::Client {
         headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
         reqwest::Client::builder()
             .default_headers(headers)
+            .dns_resolver(crate::coflix::doh_dns_resolver())
             // Independent HTTP/1.1 TCP sockets (aria2c-style): avoids single-connection HTTP/2
             // multiplexing stalls and GOAWAY/RST_STREAM bursts on YouTube googlevideo.com.
             .http1_only()
@@ -618,6 +621,26 @@ fn write_at_offset(file: &File, offset: u64, mut data: &[u8]) -> std::io::Result
     Ok(())
 }
 
+const MIN_VALID_MEDIA_BYTES: u64 = 8 * 1024;
+
+fn is_non_media_content_type(ct: &str) -> bool {
+    let base = ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "text/html"
+            | "text/plain"
+            | "application/json"
+            | "application/xhtml+xml"
+            | "text/xml"
+            | "application/xml"
+    )
+}
+
 struct ProbedRangeTarget {
     total_bytes: u64,
     supports_range: bool,
@@ -684,6 +707,17 @@ async fn probe_range_target(
         .map_err(|e| HttpRangeError::Failed(format!("Sonde HTTP Range impossible : {e}")))?;
 
     let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if is_non_media_content_type(content_type) {
+        return Err(HttpRangeError::Failed(format!(
+            "Le serveur a renvoyé une page texte/HTML ({content_type}) au lieu d'un flux média."
+        )));
+    }
+
     if status.as_u16() == 206 {
         let total = resp
             .headers()
@@ -693,6 +727,11 @@ async fn probe_range_target(
             .ok_or_else(|| {
                 HttpRangeError::Unsupported("En-tête Content-Range absent".to_string())
             })?;
+        if total < MIN_VALID_MEDIA_BYTES {
+            return Err(HttpRangeError::Failed(format!(
+                "Réponse média trop courte ({total} octets) — lien expiré ou restreint."
+            )));
+        }
         let first_bytes = resp
             .bytes()
             .await
@@ -707,6 +746,11 @@ async fn probe_range_target(
 
     if status.is_success() {
         if let Some(len) = resp.content_length().filter(|&n| n > 0) {
+            if len < MIN_VALID_MEDIA_BYTES {
+                return Err(HttpRangeError::Failed(format!(
+                    "Réponse média trop courte ({len} octets) — lien expiré ou restreint."
+                )));
+            }
             return Ok(ProbedRangeTarget {
                 total_bytes: len,
                 supports_range: false,
@@ -1217,12 +1261,13 @@ where
         return Err(HttpRangeError::Cancelled);
     }
 
-    // Single-pass FFmpeg mux + cover art embedding
+    // Single-pass FFmpeg mux + cover art embedding with live progress (`95.2% -> 99.5%`)
+    let avg_dl_speed = downloaded_bytes as f64 / download_elapsed.as_secs_f64().max(0.05);
     on_progress(HttpRangeProgress {
         downloaded_bytes,
         total_bytes: downloaded_bytes,
-        percent: 96.5,
-        speed_bps: downloaded_bytes as f64 / download_elapsed.as_secs_f64().max(0.05),
+        percent: 95.2,
+        speed_bps: avg_dl_speed,
         eta_secs: Some(0),
         stage: "remuxing",
     });
@@ -1237,7 +1282,15 @@ where
         cover_path.is_some() && (can_embed_mp4 || can_embed_mkv || can_embed_audio);
 
     let mut cmd = hidden_tokio_command(ffmpeg_path);
-    cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"]);
+    cmd.args([
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+    ]);
 
     let has_both = video_temp.is_some() && audio_temp.is_some();
     let mut input_idx = 0usize;
@@ -1395,10 +1448,24 @@ where
 
     cmd.arg(&out_path);
 
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| HttpRangeError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
+    let remux_res = crate::hls::run_ffmpeg_with_live_progress(
+        cmd,
+        0.0,
+        downloaded_bytes,
+        &cancel_flag,
+        |ratio| {
+            let pct = (95.2 + ratio.clamp(0.0, 1.0) * 4.3).clamp(95.2, 99.5);
+            on_progress(HttpRangeProgress {
+                downloaded_bytes,
+                total_bytes: downloaded_bytes,
+                percent: pct,
+                speed_bps: avg_dl_speed,
+                eta_secs: Some(0),
+                stage: "remuxing",
+            });
+        },
+    )
+    .await;
 
     if let Some(ref p) = video_temp {
         let _ = std::fs::remove_file(p);
@@ -1410,13 +1477,25 @@ where
         let _ = std::fs::remove_file(cp);
     }
 
-    if !output.status.success() || !out_path.is_file() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(HttpRangeError::Failed(if stderr.is_empty() {
-            "Échec du remuxage FFmpeg HTTP Range.".to_string()
-        } else {
-            format!("Échec du remuxage FFmpeg : {stderr}")
-        }));
+    match remux_res {
+        Ok(()) if out_path.is_file() => {}
+        Err((true, _)) => {
+            let _ = std::fs::remove_file(&out_path);
+            return Err(HttpRangeError::Cancelled);
+        }
+        Err((false, stderr)) => {
+            let _ = std::fs::remove_file(&out_path);
+            return Err(HttpRangeError::Failed(if stderr.is_empty() {
+                "Échec du remuxage FFmpeg HTTP Range.".to_string()
+            } else {
+                format!("Échec du remuxage FFmpeg : {stderr}")
+            }));
+        }
+        Ok(()) => {
+            return Err(HttpRangeError::Failed(
+                "Échec du remuxage FFmpeg HTTP Range.".to_string(),
+            ));
+        }
     }
 
     let remux_elapsed = remux_start.elapsed();
@@ -1571,5 +1650,15 @@ mod tests {
             }
             _ => panic!("expected split 4K AV1 MP4 + M4A"),
         }
+    }
+
+    #[test]
+    fn rejects_html_and_text_error_content_types() {
+        assert!(is_non_media_content_type("text/html; charset=UTF-8"));
+        assert!(is_non_media_content_type("text/plain"));
+        assert!(is_non_media_content_type("application/json"));
+        assert!(!is_non_media_content_type("video/mp4"));
+        assert!(!is_non_media_content_type("application/octet-stream"));
+        assert!(!is_non_media_content_type(""));
     }
 }

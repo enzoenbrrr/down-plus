@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "down-plus"
-version = "26.12.31"
+version = "27.0.0-beta"
 dependencies = [
  "chrono",
  "dirs",

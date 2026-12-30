@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
-use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio::sync::{mpsc, Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use uuid::Uuid;
 
 const CROSS_DRIVE_TMP_FOLDER: &str = ".downplus-tmp";
@@ -38,6 +38,9 @@ pub struct DownloadManager {
     pub active_staging_dirs: Mutex<HashMap<String, PathBuf>>,
     pub cancelled: Mutex<HashSet<String>>,
     pub semaphore: RwLock<Arc<Semaphore>>,
+    /// Serializes playlist / series episode downloads strictly 1-by-1 so 100% of
+    /// bandwidth and connection slots focus on one episode at a time and CDN tokens stay fresh.
+    pub playlist_serial_lock: Arc<Mutex<()>>,
 }
 
 impl DownloadManager {
@@ -59,6 +62,7 @@ impl DownloadManager {
             active_staging_dirs: Mutex::new(HashMap::new()),
             cancelled: Mutex::new(HashSet::new()),
             semaphore: RwLock::new(Arc::new(Semaphore::new(max_concurrent.clamp(1, 6) as usize))),
+            playlist_serial_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -201,6 +205,26 @@ impl DownloadManager {
         Ok(())
     }
 
+    pub async fn cancel_playlist(&self, app: &AppHandle, playlist_id: &str) -> Result<(), String> {
+        let target_ids: Vec<String> = {
+            let list = self.items.read().await;
+            list.iter()
+                .filter(|item| {
+                    item.playlist_id.as_deref() == Some(playlist_id)
+                        && matches!(
+                            item.status.as_str(),
+                            "queued" | "fetching_info" | "downloading" | "encoding"
+                        )
+                })
+                .map(|item| item.id.clone())
+                .collect()
+        };
+        for id in target_ids {
+            let _ = self.cancel_item_inner(app, &id, true).await;
+        }
+        Ok(())
+    }
+
     async fn cancel_item_inner(
         &self,
         app: &AppHandle,
@@ -279,12 +303,10 @@ impl DownloadManager {
         self.cancelled.lock().await.contains(id)
     }
 
-    pub async fn start_download(
-        self: &Arc<Self>,
-        app: AppHandle,
-        req: DownloadRequest,
-        settings: AppSettings,
-    ) -> Result<DownloadItem, String> {
+    fn build_download_item_from_request(
+        req: &DownloadRequest,
+        settings: &AppSettings,
+    ) -> Result<(DownloadItem, bool, Option<u64>), String> {
         let cleaned_url = clean_input_url(&req.url);
         if cleaned_url.is_empty() {
             return Err("Veuillez coller un lien valide.".to_string());
@@ -292,12 +314,6 @@ impl DownloadManager {
         if !cleaned_url.starts_with("http://") && !cleaned_url.starts_with("https://") {
             return Err("Le lien doit commencer par http:// ou https://".to_string());
         }
-
-        let ytdlp_bin = resolve_binary("yt-dlp", settings.custom_ytdlp_path.as_deref())
-            .ok_or_else(|| {
-                "yt-dlp est introuvable sur cet ordinateur. Installez-le depuis Paramètres → Mises à jour.".to_string()
-            })?;
-        let ffmpeg_bin = resolve_binary("ffmpeg", settings.custom_ffmpeg_path.as_deref());
 
         let fallback_title = derive_fallback_title(&cleaned_url);
         let is_hls = is_hls_url(&cleaned_url);
@@ -314,7 +330,7 @@ impl DownloadManager {
             resolved_fps,
             initial_file_size,
             estimated_audio_bytes,
-        ) = match req.probed {
+        ) = match req.probed.clone() {
             Some(p) => {
                 let q = if req.mode == "video" && req.quality.eq_ignore_ascii_case("max") {
                     p.max_quality.clone().unwrap_or_else(|| req.quality.clone())
@@ -375,25 +391,22 @@ impl DownloadManager {
             ),
         };
 
+        let is_playlist_item = req.playlist_id.is_some();
         let item = DownloadItem {
             id: Uuid::new_v4().to_string(),
-            url: cleaned_url.clone(),
+            url: cleaned_url,
             title: initial_title,
             thumbnail: initial_thumb,
             mode: req.mode.clone(),
             format: req.format.to_uppercase(),
             quality: resolved_quality,
             fps: resolved_fps,
-            status: if has_probed {
-                "downloading".to_string()
-            } else {
-                "queued".to_string()
-            },
+            status: "queued".to_string(),
             progress: 0.0,
             speed: None,
             eta: None,
-            stage_label: Some(if has_probed {
-                "Démarrage du téléchargement...".to_string()
+            stage_label: Some(if is_playlist_item {
+                "En attente dans la file...".to_string()
             } else {
                 "En attente...".to_string()
             }),
@@ -407,9 +420,35 @@ impl DownloadManager {
             custom_filename: initial_custom_filename,
             job_kind: Some("download".to_string()),
             save_next_to_source: None,
+            playlist_id: req.playlist_id.clone(),
+            playlist_title: req.playlist_title.clone(),
+            playlist_index: req.playlist_index,
+            playlist_total: req.playlist_total,
+            season_number: req.season_number,
+            episode_number: req.episode_number,
+            server_label: req.server_label.clone(),
+            coflix: req.coflix.clone(),
             created_at: Utc::now().to_rfc3339(),
             completed_at: None,
         };
+
+        Ok((item, has_probed, estimated_audio_bytes))
+    }
+
+    pub async fn start_download(
+        self: &Arc<Self>,
+        app: AppHandle,
+        req: DownloadRequest,
+        settings: AppSettings,
+    ) -> Result<DownloadItem, String> {
+        let ytdlp_bin = resolve_binary("yt-dlp", settings.custom_ytdlp_path.as_deref())
+            .ok_or_else(|| {
+                "yt-dlp est introuvable sur cet ordinateur. Installez-le depuis Paramètres → Mises à jour.".to_string()
+            })?;
+        let ffmpeg_bin = resolve_binary("ffmpeg", settings.custom_ffmpeg_path.as_deref());
+
+        let (item, has_probed, estimated_audio_bytes) =
+            Self::build_download_item_from_request(&req, &settings)?;
 
         self.upsert_and_emit(&app, &item, true).await;
         let created = item.clone();
@@ -417,9 +456,19 @@ impl DownloadManager {
         let manager = Arc::clone(self);
         let ytdlp_path = ytdlp_bin.path;
         let ffmpeg_path = ffmpeg_bin.map(|b| b.path);
+        let serialize_episode =
+            item.playlist_id.is_some() || item.episode_number.is_some() || item.coflix.is_some();
 
         tokio::spawn(async move {
-            manager
+            let _serial_guard = if serialize_episode {
+                Some(manager.playlist_serial_lock.lock().await)
+            } else {
+                None
+            };
+            if manager.is_cancelled(&item.id).await {
+                return;
+            }
+            Arc::clone(&manager)
                 .execute_download_pipeline(
                     app,
                     item,
@@ -428,6 +477,7 @@ impl DownloadManager {
                     ffmpeg_path,
                     has_probed,
                     estimated_audio_bytes,
+                    None,
                 )
                 .await;
         });
@@ -435,6 +485,106 @@ impl DownloadManager {
         Ok(created)
     }
 
+    /// Atomically enqueues an ordered playlist of downloads (e.g. multiple episodes/seasons),
+    /// persisting once and executing episodes strictly 1-by-1 in FIFO order so each episode
+    /// receives 100% of available bandwidth/connections and fresh signed CDN tokens.
+    pub async fn start_playlist_downloads(
+        self: &Arc<Self>,
+        app: AppHandle,
+        requests: Vec<DownloadRequest>,
+        playlist_title: Option<String>,
+        settings: AppSettings,
+    ) -> Result<Vec<DownloadItem>, String> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let ytdlp_bin = resolve_binary("yt-dlp", settings.custom_ytdlp_path.as_deref())
+            .ok_or_else(|| {
+                "yt-dlp est introuvable sur cet ordinateur. Installez-le depuis Paramètres → Mises à jour.".to_string()
+            })?;
+        let ffmpeg_bin = resolve_binary("ffmpeg", settings.custom_ffmpeg_path.as_deref());
+
+        let playlist_id = if requests.len() > 1 {
+            Some(Uuid::new_v4().to_string())
+        } else {
+            None
+        };
+        let total = requests.len() as u32;
+
+        let mut prepared: Vec<(DownloadItem, bool, Option<u64>)> =
+            Vec::with_capacity(requests.len());
+
+        for (idx, mut req) in requests.into_iter().enumerate() {
+            if let Some(ref pid) = playlist_id {
+                req.playlist_id = Some(pid.clone());
+                req.playlist_title = playlist_title.clone().or(req.playlist_title);
+                req.playlist_index = Some((idx + 1) as u32);
+                req.playlist_total = Some(total);
+            }
+            let entry = Self::build_download_item_from_request(&req, &settings)?;
+            prepared.push(entry);
+        }
+
+        let created_items: Vec<DownloadItem> =
+            prepared.iter().map(|(item, _, _)| item.clone()).collect();
+
+        // Insert all playlist items in one lock + persist once on disk
+        let snapshot_to_save = {
+            let mut list = self.items.write().await;
+            for item in created_items.iter().rev() {
+                list.insert(0, item.clone());
+            }
+            list.clone()
+        };
+        for item in &created_items {
+            let _ = app.emit("download-updated", item);
+        }
+        let _ = tokio::task::spawn_blocking(move || save_history(&snapshot_to_save)).await;
+
+        // Strictly sequential 1-by-1 FIFO queue runner: waits for each episode to finish
+        // completely (download + remux + final move) before resolving & starting the next.
+        let manager = Arc::clone(self);
+        let ytdlp_path = ytdlp_bin.path;
+        let ffmpeg_path = ffmpeg_bin.map(|b| b.path);
+
+        tokio::spawn(async move {
+            for (item, has_probed, estimated_audio_bytes) in prepared {
+                if manager.is_cancelled(&item.id).await {
+                    continue;
+                }
+                let _serial_guard = manager.playlist_serial_lock.lock().await;
+                if manager.is_cancelled(&item.id).await {
+                    continue;
+                }
+                let sem = manager.semaphore.read().await.clone();
+                let Ok(permit) = sem.acquire_owned().await else {
+                    break;
+                };
+                if manager.is_cancelled(&item.id).await {
+                    drop(permit);
+                    continue;
+                }
+
+                Arc::clone(&manager)
+                    .execute_download_pipeline(
+                        app.clone(),
+                        item,
+                        settings.clone(),
+                        ytdlp_path.clone(),
+                        ffmpeg_path.clone(),
+                        has_probed,
+                        estimated_audio_bytes,
+                        Some(permit),
+                    )
+                    .await;
+            }
+        });
+
+        Ok(created_items)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn execute_download_pipeline(
         self: Arc<Self>,
         app: AppHandle,
@@ -444,10 +594,17 @@ impl DownloadManager {
         ffmpeg_path: Option<PathBuf>,
         already_probed: bool,
         mut estimated_audio_bytes: Option<u64>,
+        pre_acquired_permit: Option<OwnedSemaphorePermit>,
     ) {
-        let sem = self.semaphore.read().await.clone();
-        let Ok(_permit) = sem.acquire_owned().await else {
-            return;
+        let _permit = match pre_acquired_permit {
+            Some(p) => p,
+            None => {
+                let sem = self.semaphore.read().await.clone();
+                match sem.acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => return,
+                }
+            }
         };
 
         if self.is_cancelled(&item.id).await {
@@ -537,9 +694,61 @@ impl DownloadManager {
             return;
         }
 
-        // Resolve Sharecloudy episode iframe URL (`https://sharecloudy.com/iframe/<data-lecteur>`)
-        // to its live `.m3u8` stream right before download starts (keeps `item.url` stable for retries).
-        let effective_url = if crate::sharecloudy::is_sharecloudy_iframe_url(&item.url) {
+        // Resolve Coflix stream (just-in-time so signed M3U8 / JWT links never expire in playlist queues)
+        // or Sharecloudy episode iframe URL right before download starts (keeps `item.url` stable for retries).
+        let mut coflix_force_hls = false;
+        let mut effective_url = if let Some(ref coflix_spec) = item.coflix.clone() {
+            item.status = "fetching_info".to_string();
+            item.stage_label = Some("Résolution du lecteur Coflix...".to_string());
+            self.upsert_and_emit(&app, &item, false).await;
+
+            match crate::coflix::resolve_coflix_download_stream(coflix_spec).await {
+                Ok(resolved) => {
+                    if !resolved.server_label.is_empty() {
+                        item.server_label = Some(resolved.server_label);
+                    }
+                    item.referer = resolved.referer.clone();
+                    if item.meta.duration_secs.is_none() && resolved.runtime_secs.is_some() {
+                        item.meta.duration_secs = resolved.runtime_secs;
+                    }
+                    coflix_force_hls = resolved.is_hls;
+                    if resolved.is_direct_http && !resolved.is_hls {
+                        let mut headers = HashMap::new();
+                        if let Some(ref r) = resolved.referer {
+                            headers.insert("Referer".to_string(), r.clone());
+                        }
+                        crate::http_range::cache_probed_http_formats(
+                            &resolved.stream_url,
+                            vec![crate::http_range::DirectHttpFormat {
+                                url: resolved.stream_url.clone(),
+                                ext: "mp4".to_string(),
+                                vcodec: "avc1".to_string(),
+                                acodec: "mp4a".to_string(),
+                                width: None,
+                                height: None,
+                                fps: None,
+                                tbr: None,
+                                abr: None,
+                                filesize: None,
+                                language_preference: 0,
+                                http_headers: headers,
+                            }],
+                        );
+                    }
+                    resolved.stream_url
+                }
+                Err(err_msg) => {
+                    self.cleanup_download_staging(&item.id, &staging_dir).await;
+                    item.status = "error".to_string();
+                    item.error = Some(err_msg);
+                    item.speed = None;
+                    item.eta = None;
+                    item.stage_label = None;
+                    self.upsert_and_emit(&app, &item, true).await;
+                    return;
+                }
+            }
+        } else if crate::sharecloudy::is_sharecloudy_iframe_url(&item.url) {
             item.status = "fetching_info".to_string();
             item.stage_label = Some("Extraction du flux Sharecloudy...".to_string());
             self.upsert_and_emit(&app, &item, false).await;
@@ -577,130 +786,177 @@ impl DownloadManager {
         }
 
         // Phase 2: Fast native Rust HLS segment downloader for .m3u8 / HLS streams (bypasses
-        // yt-dlp Python per-fragment overhead), with automatic fallback to yt-dlp for encrypted
-        // or unsupported HLS playlists.
+        // yt-dlp Python per-fragment overhead). On Coflix, automatically refreshes the signed
+        // CDN token once if a segment fails (e.g. HTTP 403) instead of falling back to yt-dlp
+        // with a stale URL or ISP-blocked DNS.
         let mut native_hls_result: Option<Result<Option<String>, String>> = None;
         let mut cover_already_embedded = false;
-        if is_hls_url(&effective_url) {
+        if coflix_force_hls || is_hls_url(&effective_url) {
             if let Some(ref ff) = ffmpeg_path {
-                item.status = "downloading".to_string();
-                item.stage_label = Some("Téléchargement HLS natif...".to_string());
-                self.upsert_and_emit(&app, &item, true).await;
-
-                let cancel_flag = Arc::new(AtomicBool::new(false));
-                self.active_cancel_flags
-                    .lock()
-                    .await
-                    .insert(item.id.clone(), Arc::clone(&cancel_flag));
-
-                let concurrency = if settings.multithreading_enabled {
-                    settings.thread_count.clamp(4, 24) as usize
-                } else {
-                    1
-                };
-                let stem = item
-                    .custom_filename
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(sanitize_filename)
-                    .unwrap_or_else(|| sanitize_filename(&item.title));
-
-                let cover_spec = item.thumbnail.as_ref().map(|thumb| crate::hls::HlsCoverSpec {
-                    thumb_url: thumb.clone(),
-                    title: Some(item.title.clone()),
-                    artist: item.meta.uploader.clone(),
-                    referer: item.referer.clone(),
-                });
-
-                let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<crate::hls::HlsProgress>();
-                let url_c = effective_url.clone();
-                let ref_c = item.referer.clone();
-                let mode_c = item.mode.clone();
-                let fmt_c = item.format.clone();
-                let qual_c = item.quality.clone();
-                let staging_c = staging_dir.clone();
-                let ff_c = ff.clone();
-                let cancel_c = Arc::clone(&cancel_flag);
-
-                let dl_handle = tokio::spawn(async move {
-                    crate::hls::download_hls_native(
-                        &url_c,
-                        ref_c.as_deref(),
-                        &mode_c,
-                        &fmt_c,
-                        &qual_c,
-                        concurrency,
-                        &staging_c,
-                        &stem,
-                        &ff_c,
-                        cover_spec,
-                        cancel_c,
-                        move |p| {
-                            let _ = prog_tx.send(p);
-                        },
-                    )
-                    .await
-                });
-
-                while let Some(prog) = prog_rx.recv().await {
+                let max_hls_attempts: u8 = if item.coflix.is_some() { 2 } else { 1 };
+                for hls_attempt in 0..max_hls_attempts {
                     if self.is_cancelled(&item.id).await {
-                        cancel_flag.store(true, Ordering::Relaxed);
-                        break;
-                    }
-                    item.progress = prog.percent.max(item.progress);
-                    if prog.stage == "remuxing" {
-                        item.status = "encoding".to_string();
-                        item.stage_label = Some("Assemblage FFmpeg...".to_string());
-                        item.speed = None;
-                        item.eta = None;
-                    } else {
-                        item.status = "downloading".to_string();
-                        item.stage_label = Some(format!(
-                            "Téléchargement HLS ({}/{})...",
-                            prog.completed_segments, prog.total_segments
-                        ));
-                        let mib_s = prog.speed_bps / (1024.0 * 1024.0);
-                        item.speed = Some(if mib_s >= 1.0 {
-                            format!("{mib_s:.2} MiB/s")
-                        } else {
-                            format!("{:.0} KiB/s", prog.speed_bps / 1024.0)
-                        });
-                        item.eta = prog.eta_secs.and_then(|s| format_eta_seconds(s as f64));
-                        if item.file_size.is_none() {
-                            if let Some(est) = prog.total_estimated_bytes {
-                                item.file_size = Some(est);
-                            }
-                        }
-                    }
-                    self.upsert_and_emit(&app, &item, false).await;
-                }
-
-                let native_out = dl_handle.await;
-                self.active_cancel_flags.lock().await.remove(&item.id);
-
-                match native_out {
-                    Ok(Ok(res)) => {
-                        if item.meta.duration_secs.is_none() && res.duration_secs > 1.0 {
-                            item.meta.duration_secs = Some(res.duration_secs);
-                        }
-                        cover_already_embedded = res.cover_embedded;
-                        native_hls_result =
-                            Some(Ok(Some(res.output_path.to_string_lossy().to_string())));
-                    }
-                    Ok(Err(crate::hls::HlsDownloadError::Cancelled)) => {
                         self.cleanup_download_staging(&item.id, &staging_dir).await;
                         return;
                     }
-                    Ok(Err(_fallback_reason)) => {
-                        // Clean any partial native stream files and fall back cleanly to yt-dlp
-                        clear_dir_contents(&staging_dir);
-                        item.progress = 0.0;
-                        item.speed = None;
-                        item.eta = None;
+
+                    item.status = "downloading".to_string();
+                    item.stage_label = Some("Téléchargement HLS natif...".to_string());
+                    self.upsert_and_emit(&app, &item, true).await;
+
+                    let cancel_flag = Arc::new(AtomicBool::new(false));
+                    self.active_cancel_flags
+                        .lock()
+                        .await
+                        .insert(item.id.clone(), Arc::clone(&cancel_flag));
+
+                    let concurrency = if settings.multithreading_enabled {
+                        settings.thread_count.clamp(4, 24) as usize
+                    } else {
+                        1
+                    };
+                    let stem = item
+                        .custom_filename
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(sanitize_filename)
+                        .unwrap_or_else(|| sanitize_filename(&item.title));
+
+                    let cover_spec = item.thumbnail.as_ref().map(|thumb| crate::hls::HlsCoverSpec {
+                        thumb_url: thumb.clone(),
+                        title: Some(item.title.clone()),
+                        artist: item.meta.uploader.clone(),
+                        referer: item.referer.clone(),
+                    });
+
+                    let (prog_tx, mut prog_rx) =
+                        mpsc::unbounded_channel::<crate::hls::HlsProgress>();
+                    let url_c = effective_url.clone();
+                    let ref_c = item.referer.clone();
+                    let mode_c = item.mode.clone();
+                    let fmt_c = item.format.clone();
+                    let qual_c = item.quality.clone();
+                    let staging_c = staging_dir.clone();
+                    let ff_c = ff.clone();
+                    let cancel_c = Arc::clone(&cancel_flag);
+
+                    let dl_handle = tokio::spawn(async move {
+                        crate::hls::download_hls_native(
+                            &url_c,
+                            ref_c.as_deref(),
+                            &mode_c,
+                            &fmt_c,
+                            &qual_c,
+                            concurrency,
+                            &staging_c,
+                            &stem,
+                            &ff_c,
+                            cover_spec,
+                            cancel_c,
+                            move |p| {
+                                let _ = prog_tx.send(p);
+                            },
+                        )
+                        .await
+                    });
+
+                    while let Some(prog) = prog_rx.recv().await {
+                        if self.is_cancelled(&item.id).await {
+                            cancel_flag.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        item.progress = prog.percent.max(item.progress);
+                        if prog.stage == "remuxing" {
+                            item.status = "encoding".to_string();
+                            item.stage_label = Some("Assemblage FFmpeg...".to_string());
+                            item.speed = None;
+                            item.eta = None;
+                        } else {
+                            item.status = "downloading".to_string();
+                            item.stage_label = Some(format!(
+                                "Téléchargement HLS ({}/{})...",
+                                prog.completed_segments, prog.total_segments
+                            ));
+                            let mib_s = prog.speed_bps / (1024.0 * 1024.0);
+                            item.speed = Some(if mib_s >= 1.0 {
+                                format!("{mib_s:.2} MiB/s")
+                            } else {
+                                format!("{:.0} KiB/s", prog.speed_bps / 1024.0)
+                            });
+                            item.eta = prog.eta_secs.and_then(|s| format_eta_seconds(s as f64));
+                            if item.file_size.is_none() {
+                                if let Some(est) = prog.total_estimated_bytes {
+                                    item.file_size = Some(est);
+                                }
+                            }
+                        }
+                        self.upsert_and_emit(&app, &item, false).await;
                     }
-                    Err(_) => {
-                        clear_dir_contents(&staging_dir);
-                        item.progress = 0.0;
+
+                    let native_out = dl_handle.await;
+                    self.active_cancel_flags.lock().await.remove(&item.id);
+
+                    match native_out {
+                        Ok(Ok(res)) => {
+                            if item.meta.duration_secs.is_none() && res.duration_secs > 1.0 {
+                                item.meta.duration_secs = Some(res.duration_secs);
+                            }
+                            cover_already_embedded = res.cover_embedded;
+                            native_hls_result =
+                                Some(Ok(Some(res.output_path.to_string_lossy().to_string())));
+                            break;
+                        }
+                        Ok(Err(crate::hls::HlsDownloadError::Cancelled)) => {
+                            self.cleanup_download_staging(&item.id, &staging_dir).await;
+                            return;
+                        }
+                        Ok(Err(crate::hls::HlsDownloadError::Failed(err_msg))) => {
+                            clear_dir_contents(&staging_dir);
+                            item.progress = 0.0;
+                            item.speed = None;
+                            item.eta = None;
+
+                            // For Coflix HLS streams, refresh a fresh signed URL/mirror once
+                            // before giving up (avoids yt-dlp running YouTube 403 workarounds
+                            // or failing on ISP-blocked DNS).
+                            if let Some(ref coflix_spec) = item.coflix.clone() {
+                                if hls_attempt + 1 < max_hls_attempts {
+                                    item.status = "fetching_info".to_string();
+                                    item.stage_label = Some(
+                                        "Renouvellement du flux Coflix...".to_string(),
+                                    );
+                                    self.upsert_and_emit(&app, &item, false).await;
+
+                                    if let Ok(fresh) =
+                                        crate::coflix::resolve_coflix_download_stream(coflix_spec)
+                                            .await
+                                    {
+                                        if fresh.is_hls {
+                                            if !fresh.server_label.is_empty() {
+                                                item.server_label = Some(fresh.server_label);
+                                            }
+                                            item.referer = fresh.referer.clone();
+                                            effective_url = fresh.stream_url;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                native_hls_result = Some(Err(err_msg));
+                            }
+                            break;
+                        }
+                        Ok(Err(crate::hls::HlsDownloadError::Unsupported(_))) => {
+                            clear_dir_contents(&staging_dir);
+                            item.progress = 0.0;
+                            item.speed = None;
+                            item.eta = None;
+                            break;
+                        }
+                        Err(_) => {
+                            clear_dir_contents(&staging_dir);
+                            item.progress = 0.0;
+                            break;
+                        }
                     }
                 }
             }
@@ -910,9 +1166,13 @@ impl DownloadManager {
             }
         };
 
-        // Automatic anti-403 recovery: clear stale signature cache, wipe partial files, and retry
+        // Automatic anti-403 recovery (YouTube / non-Coflix yt-dlp fallback only): clear stale
+        // signature cache, wipe partial files, and retry once.
         if let Err(ref err_msg) = result {
-            if !self.is_cancelled(&item.id).await && is_http_403_error(err_msg) {
+            if item.coflix.is_none()
+                && !self.is_cancelled(&item.id).await
+                && is_http_403_error(err_msg)
+            {
                 clear_dir_contents(&staging_dir);
                 item.status = "fetching_info".to_string();
                 item.progress = 0.0;
@@ -1680,6 +1940,14 @@ impl DownloadManager {
             custom_filename: None,
             job_kind: Some("convert".to_string()),
             save_next_to_source: Some(req.save_next_to_source),
+            playlist_id: None,
+            playlist_title: None,
+            playlist_index: None,
+            playlist_total: None,
+            season_number: None,
+            episode_number: None,
+            server_label: None,
+            coflix: None,
             created_at: Utc::now().to_rfc3339(),
             completed_at: None,
         };
@@ -2753,6 +3021,11 @@ pub async fn probe_media_before_download(
     let ffmpeg_bin = resolve_binary("ffmpeg", settings.custom_ffmpeg_path.as_deref());
     let ffmpeg_path = ffmpeg_bin.as_ref().map(|b| b.path.as_path());
 
+    // Dedicated Coflix native extractor (coflix.red and all coflix.* mirrors: movies, series, animes, doramas, episodes)
+    if crate::coflix::is_coflix_url(&cleaned_url) {
+        return crate::coflix::extract_coflix_media(app, &cleaned_url, ffmpeg_path).await;
+    }
+
     // Dedicated Sharecloudy mirror / iframe extractor (movies & series episodes)
     if crate::sharecloudy::is_sharecloudy_mirror_url(&cleaned_url)
         || crate::sharecloudy::is_sharecloudy_iframe_url(&cleaned_url)
@@ -2883,6 +3156,7 @@ pub async fn probe_media_before_download(
                 referer: None,
                 custom_filename: None,
                 episodes: Vec::new(),
+                coflix: None,
             })
         }
         Err(yt_err) => {
@@ -2933,6 +3207,7 @@ pub async fn probe_media_before_download(
                         referer: None,
                         custom_filename: None,
                         episodes: Vec::new(),
+                        coflix: None,
                     });
                 }
             }
@@ -3048,6 +3323,7 @@ async fn probe_native_hls_direct(
         referer: referer.map(|s| s.to_string()),
         custom_filename: None,
         episodes: Vec::new(),
+        coflix: None,
     })
 }
 

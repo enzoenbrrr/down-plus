@@ -7,6 +7,8 @@ import {
   SUPPORTED_MEDIA_EXTENSIONS,
   type AppSettings,
   type CardColors,
+  type CoflixEpisodeServersEvent,
+  type CoflixServer,
   type ConversionRequest,
   type DownloadItem,
   type DownloadRequest,
@@ -413,6 +415,42 @@ export async function subscribeProbeEpisodeMeta(
   return () => unlisten();
 }
 
+export async function subscribeCoflixEpisodeServers(
+  onEvent: (ev: CoflixEpisodeServersEvent) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const unlisten = await listen<CoflixEpisodeServersEvent>("coflix-episode-servers", (ev) =>
+    onEvent(ev.payload)
+  );
+  return () => unlisten();
+}
+
+export async function coflixLoadSeasonServers(params: {
+  pageUrl: string;
+  baseUrl: string;
+  postId: number;
+  tmdbId: string;
+  season: number;
+  episodeNumbers: number[];
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("coflix_load_season_servers", params);
+}
+
+export async function coflixResolveEpisodeServers(params: {
+  baseUrl: string;
+  postId: number;
+  tmdbId: string;
+  season: number;
+  episode: number;
+  tid: number;
+}): Promise<[number, CoflixServer[]]> {
+  if (!isTauriRuntime()) return [params.tid, []];
+  return invoke<[number, CoflixServer[]]>("coflix_resolve_episode_servers", params);
+}
+
 export async function extractThumbnailColors(url: string): Promise<CardColors | null> {
   if (!isTauriRuntime()) return null;
   return invoke<CardColors | null>("extract_thumbnail_colors", { url });
@@ -465,6 +503,81 @@ export async function startDownload(request: DownloadRequest): Promise<DownloadI
     return created;
   }
   return invoke<DownloadItem>("start_download", { request });
+}
+
+export async function startPlaylistDownloads(
+  requests: DownloadRequest[],
+  playlistTitle?: string | null
+): Promise<DownloadItem[]> {
+  if (requests.length === 0) return [];
+  if (!isTauriRuntime()) {
+    const playlistId = requests.length > 1 ? `pl-${Date.now()}` : null;
+    const total = requests.length;
+    const created: DownloadItem[] = requests.map((req, idx) => ({
+      id: `web-${Date.now()}-${idx}`,
+      url: req.url,
+      title: req.probed?.title ?? req.url,
+      thumbnail: req.probed?.thumbnail ?? null,
+      mode: req.mode,
+      format: req.format,
+      quality: req.quality,
+      fps: req.fps,
+      status: idx < browserSettings.maxConcurrentDownloads ? "downloading" : "queued",
+      progress: idx < browserSettings.maxConcurrentDownloads ? 22 : 0,
+      speed: idx < browserSettings.maxConcurrentDownloads ? "18.4 MiB/s" : null,
+      eta: idx < browserSettings.maxConcurrentDownloads ? "00:24" : null,
+      stageLabel:
+        idx < browserSettings.maxConcurrentDownloads
+          ? "Téléchargement HLS natif..."
+          : "En attente dans la file...",
+      outputPath: null,
+      outputDir: browserSettings.outputDir,
+      fileSize: null,
+      error: null,
+      meta: req.probed?.meta ?? {
+        uploader: null,
+        viewCount: null,
+        likeCount: null,
+        durationSecs: null,
+        releaseYear: null,
+        genre: null,
+        extractor: "Coflix",
+        aspectRatio: 2 / 3,
+      },
+      cardColors: req.probed?.cardColors ?? null,
+      referer: req.probed?.referer ?? null,
+      customFilename: req.probed?.customFilename ?? null,
+      playlistId,
+      playlistTitle: playlistTitle ?? req.playlistTitle ?? null,
+      playlistIndex: idx + 1,
+      playlistTotal: total,
+      seasonNumber: req.seasonNumber ?? null,
+      episodeNumber: req.episodeNumber ?? null,
+      serverLabel: req.serverLabel ?? null,
+      coflix: req.coflix ?? null,
+      createdAt: new Date().toISOString(),
+      completedAt: null,
+    }));
+    browserDownloads = [...created, ...browserDownloads];
+    return created;
+  }
+  return invoke<DownloadItem[]>("start_playlist_downloads", {
+    requests,
+    playlistTitle: playlistTitle ?? null,
+  });
+}
+
+export async function cancelPlaylist(playlistId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    browserDownloads = browserDownloads.map((item) =>
+      item.playlistId === playlistId &&
+      ["queued", "fetching_info", "downloading", "encoding"].includes(item.status)
+        ? { ...item, status: "cancelled", stageLabel: "Annulé" }
+        : item
+    );
+    return;
+  }
+  return invoke("cancel_playlist", { playlistId });
 }
 
 export async function cancelDownload(id: string): Promise<void> {

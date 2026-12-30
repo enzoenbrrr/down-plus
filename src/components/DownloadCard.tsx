@@ -45,6 +45,25 @@ type PopoverDivElement = HTMLDivElement & {
   hidePopover?: () => void;
 };
 
+function formatCardDisplayTitle(item: DownloadItem): string {
+  const raw = item.title.trim();
+  if (item.seasonNumber && item.episodeNumber) {
+    const code = `S${String(item.seasonNumber).padStart(2, "0")}E${String(item.episodeNumber).padStart(2, "0")}`;
+    const base = (item.playlistTitle || item.customFilename || "").trim();
+    if (base) {
+      const strippedBase = base
+        .replace(new RegExp(`\\s*[-—–:]\\s*${code}.*$`, "i"), "")
+        .trim();
+      if (strippedBase) return `${strippedBase} - ${code}`;
+    }
+    const idx = raw.toUpperCase().indexOf(code);
+    if (idx !== -1) {
+      return raw.slice(0, idx + code.length).trim();
+    }
+  }
+  return raw;
+}
+
 export const DownloadCard = memo(function DownloadCard({
   item,
   onCancel,
@@ -270,6 +289,7 @@ export const DownloadCard = memo(function DownloadCard({
   const duration = formatDuration(item.meta.durationSecs, lang);
   const sizeLabel = formatFileSize(item.fileSize, lang);
   const stageLabel = localizeStageLabel(item.stageLabel, lang);
+  const displayTitle = formatCardDisplayTitle(item);
 
   const aspect = item.meta.aspectRatio;
   const thumbVariant =
@@ -397,8 +417,8 @@ export const DownloadCard = memo(function DownloadCard({
 
         <div className={`download-body ${active || isErrorOrCancelled ? "has-footer-row" : ""}`}>
           <div className="download-title-row">
-            <h3 className="download-title" title={item.title}>
-              {item.title}
+            <h3 className="download-title" title={displayTitle}>
+              {displayTitle}
             </h3>
 
             <div className="download-meta-actions">

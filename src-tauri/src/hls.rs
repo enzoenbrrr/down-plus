@@ -8,8 +8,8 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 const HLS_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -21,6 +21,7 @@ pub fn hls_download_client() -> &'static reqwest::Client {
         headers.insert(USER_AGENT, HeaderValue::from_static(HLS_UA));
         reqwest::Client::builder()
             .default_headers(headers)
+            .dns_resolver(crate::coflix::doh_dns_resolver())
             .pool_max_idle_per_host(32)
             .pool_idle_timeout(Duration::from_secs(45))
             .tcp_nodelay(true)
@@ -558,15 +559,15 @@ async fn download_segment_with_retries(
     cancel_flag: &AtomicBool,
 ) -> Result<Vec<u8>, HlsDownloadError> {
     let mut last_err = String::new();
-    let backoffs = [250u64, 650, 1500, 3000];
-    let mut effective_url = url.to_string();
+    let backoffs = [400u64, 1000, 2200, 4500, 8000];
+    let mut tried_bare = false;
 
     for attempt in 0..=backoffs.len() {
         if cancel_flag.load(Ordering::Relaxed) {
             return Err(HlsDownloadError::Cancelled);
         }
 
-        let mut req = client.get(&effective_url).timeout(Duration::from_secs(30));
+        let mut req = client.get(url).timeout(Duration::from_secs(30));
         if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
             req = req.header(REFERER, r);
             if let Some(orig) = extract_origin_header(r) {
@@ -584,15 +585,32 @@ async fn download_segment_with_retries(
                         Err(e) => last_err = e.to_string(),
                     }
                 } else {
-                    last_err = format!("HTTP {}", status.as_u16());
-                    // If an inherited query string caused a 400/403 on the very first try, retry bare
-                    if attempt == 0 && (status.as_u16() == 400 || status.as_u16() == 403) {
-                        if let Some((bare, _)) = effective_url.split_once('?') {
-                            effective_url = bare.to_string();
-                            continue;
+                    let code = status.as_u16();
+                    last_err = format!("HTTP {code}");
+                    // One-shot probe of the bare URL when an inherited query string causes 400/403
+                    // WITHOUT stripping the signed query string from `url` for backoff retries!
+                    if !tried_bare && (code == 400 || code == 403) {
+                        tried_bare = true;
+                        if let Some((bare, _)) = url.split_once('?') {
+                            let mut bare_req = client.get(bare).timeout(Duration::from_secs(15));
+                            if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
+                                bare_req = bare_req.header(REFERER, r);
+                                if let Some(orig) = extract_origin_header(r) {
+                                    bare_req = bare_req.header(ORIGIN, orig);
+                                }
+                            }
+                            if let Ok(bare_resp) = bare_req.send().await {
+                                if bare_resp.status().is_success() {
+                                    if let Ok(data) = bare_resp.bytes().await {
+                                        if !data.is_empty() {
+                                            return Ok(data.to_vec());
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if status.as_u16() == 404 || status.as_u16() == 410 {
+                    if code == 404 || code == 410 {
                         break;
                     }
                 }
@@ -616,15 +634,17 @@ async fn download_segment_with_retries(
     }
 }
 
-/// Downloads all segments of a single HLS track concurrently using a bounded worker pool
+/// Downloads all segments of a single HLS track concurrently using a shared worker pool
 /// and writes them strictly in order into a single sequential buffered file (`dest_path`),
-/// avoiding thousands of per-fragment temp files on Windows NTFS.
+/// avoiding thousands of per-fragment temp files on Windows NTFS and bounding RAM lookahead.
+#[allow(clippy::too_many_arguments)]
 async fn download_track_sequential<F>(
     client: &reqwest::Client,
     playlist: &HlsMediaPlaylist,
     referer: Option<&str>,
     dest_path: &Path,
-    concurrency: usize,
+    net_sem: Arc<Semaphore>,
+    max_buffered: usize,
     cancel_flag: Arc<AtomicBool>,
     global_completed: Arc<AtomicUsize>,
     global_bytes: Arc<AtomicU64>,
@@ -656,12 +676,16 @@ where
         ));
     }
 
-    let workers = concurrency.clamp(1, 24);
-    let sem = Arc::new(Semaphore::new(workers));
-    let (tx, mut rx) = mpsc::channel::<Result<(usize, Vec<u8>), HlsDownloadError>>(workers * 2);
+    let window_limit = max_buffered.clamp(8, 36);
+    let window_sem = Arc::new(Semaphore::new(window_limit));
+    let (tx, mut rx) =
+        mpsc::channel::<Result<(usize, Vec<u8>, OwnedSemaphorePermit), HlsDownloadError>>(
+            window_limit,
+        );
     let failed_flag = Arc::new(AtomicBool::new(false));
 
-    // Producer task: dispatches segment fetches with bounded concurrency and lookahead window
+    // Producer task: acquires bounded lookahead window slot first, then a shared network slot,
+    // keeping peak memory flat even on 4 GB multi-track streams when a segment retries.
     let urls: Vec<String> = playlist.segments.iter().map(|(_, u)| u.clone()).collect();
     let referer_owned = referer.map(|s| s.to_string());
     let cancel_prod = Arc::clone(&cancel_flag);
@@ -673,11 +697,20 @@ where
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
                 break;
             }
-            let Ok(permit) = Arc::clone(&sem).acquire_owned().await else {
+            let Ok(window_permit) = Arc::clone(&window_sem).acquire_owned().await else {
                 break;
             };
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
-                drop(permit);
+                drop(window_permit);
+                break;
+            }
+            let Ok(net_permit) = Arc::clone(&net_sem).acquire_owned().await else {
+                drop(window_permit);
+                break;
+            };
+            if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
+                drop(net_permit);
+                drop(window_permit);
                 break;
             }
 
@@ -688,15 +721,21 @@ where
             let failed_c = Arc::clone(&failed_prod);
 
             tokio::spawn(async move {
-                let _permit = permit;
+                let _net_permit = net_permit;
                 if cancel_c.load(Ordering::Relaxed) || failed_c.load(Ordering::Relaxed) {
                     return;
                 }
-                match download_segment_with_retries(&client_c, &seg_url, ref_c.as_deref(), &cancel_c)
-                    .await
-                {
+                let result = download_segment_with_retries(
+                    &client_c,
+                    &seg_url,
+                    ref_c.as_deref(),
+                    &cancel_c,
+                )
+                .await;
+                drop(_net_permit);
+                match result {
                     Ok(bytes) => {
-                        let _ = tx_c.send(Ok((idx, bytes))).await;
+                        let _ = tx_c.send(Ok((idx, bytes, window_permit))).await;
                     }
                     Err(e) => {
                         failed_c.store(true, Ordering::Relaxed);
@@ -708,7 +747,7 @@ where
     });
 
     // Consumer loop: reorders arriving segments via BTreeMap and flushes sequentially to disk
-    let mut pending: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut pending: BTreeMap<usize, (Vec<u8>, OwnedSemaphorePermit)> = BTreeMap::new();
     let mut next_write_idx = 0usize;
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(500))
@@ -732,13 +771,13 @@ where
         };
 
         match msg {
-            Ok((idx, data)) => {
+            Ok((idx, data, window_permit)) => {
                 let len = data.len() as u64;
                 let done_now = global_completed.fetch_add(1, Ordering::Relaxed) + 1;
                 let bytes_now = global_bytes.fetch_add(len, Ordering::Relaxed) + len;
 
-                pending.insert(idx, data);
-                while let Some(buf) = pending.remove(&next_write_idx) {
+                pending.insert(idx, (data, window_permit));
+                while let Some((buf, _w_permit)) = pending.remove(&next_write_idx) {
                     if let Err(e) = writer.write_all(&buf) {
                         failed_flag.store(true, Ordering::Relaxed);
                         first_error = Some(HlsDownloadError::Failed(format!(
@@ -791,6 +830,7 @@ where
         }
     }
 
+    drop(pending);
     drop(rx);
     producer.abort();
 
@@ -977,8 +1017,13 @@ where
 
     let dl_start = Instant::now();
     let workers = concurrency.clamp(1, 24);
+    let window_limit = (workers * 2).clamp(8, 36);
     let sem = Arc::new(Semaphore::new(workers));
-    let (tx, mut rx) = mpsc::channel::<Result<(usize, Vec<u8>), HlsDownloadError>>(workers * 2);
+    let window_sem = Arc::new(Semaphore::new(window_limit));
+    let (tx, mut rx) =
+        mpsc::channel::<Result<(usize, Vec<u8>, OwnedSemaphorePermit), HlsDownloadError>>(
+            window_limit,
+        );
     let failed_flag = Arc::new(AtomicBool::new(false));
 
     let urls: Vec<String> = playlist.segments.iter().map(|(_, u)| u.clone()).collect();
@@ -992,11 +1037,20 @@ where
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
                 break;
             }
+            let Ok(window_permit) = Arc::clone(&window_sem).acquire_owned().await else {
+                break;
+            };
+            if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
+                drop(window_permit);
+                break;
+            }
             let Ok(permit) = Arc::clone(&sem).acquire_owned().await else {
+                drop(window_permit);
                 break;
             };
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
                 drop(permit);
+                drop(window_permit);
                 break;
             }
 
@@ -1011,11 +1065,17 @@ where
                 if cancel_c.load(Ordering::Relaxed) || failed_c.load(Ordering::Relaxed) {
                     return;
                 }
-                match download_segment_with_retries(&client_c, &seg_url, ref_c.as_deref(), &cancel_c)
-                    .await
-                {
+                let result = download_segment_with_retries(
+                    &client_c,
+                    &seg_url,
+                    ref_c.as_deref(),
+                    &cancel_c,
+                )
+                .await;
+                drop(_permit);
+                match result {
                     Ok(bytes) => {
-                        let _ = tx_c.send(Ok((idx, bytes))).await;
+                        let _ = tx_c.send(Ok((idx, bytes, window_permit))).await;
                     }
                     Err(e) => {
                         failed_c.store(true, Ordering::Relaxed);
@@ -1026,7 +1086,7 @@ where
         }
     });
 
-    let mut pending: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut pending: BTreeMap<usize, (Vec<u8>, OwnedSemaphorePermit)> = BTreeMap::new();
     let mut next_write_idx = 0usize;
     let mut completed_count = 0usize;
     let mut downloaded_bytes = 0u64;
@@ -1051,12 +1111,12 @@ where
         };
 
         match msg {
-            Ok((idx, data)) => {
+            Ok((idx, data, window_permit)) => {
                 completed_count += 1;
                 downloaded_bytes += data.len() as u64;
-                pending.insert(idx, data);
+                pending.insert(idx, (data, window_permit));
 
-                while let Some(buf) = pending.remove(&next_write_idx) {
+                while let Some((buf, _w_permit)) = pending.remove(&next_write_idx) {
                     if let Err(e) = stdin.write_all(&buf).await {
                         failed_flag.store(true, Ordering::Relaxed);
                         first_error = Some(HlsDownloadError::Failed(format!(
@@ -1169,6 +1229,118 @@ where
         remux_elapsed,
         cover_embedded: cover_attached,
     })
+}
+
+/// Runs a prepared FFmpeg command (which must already include `-progress pipe:1` as a
+/// global option before `-i`) and streams real-time completion ratios (`0.0..=1.0`) from
+/// `out_time_us` (preferred) or `total_size`, killing FFmpeg immediately on cancellation.
+pub(crate) async fn run_ffmpeg_with_live_progress<F>(
+    mut cmd: tokio::process::Command,
+    expected_duration_secs: f64,
+    expected_bytes: u64,
+    cancel_flag: &AtomicBool,
+    on_ratio: F,
+) -> Result<(), (bool, String)>
+where
+    F: Fn(f64),
+{
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| (false, format!("Impossible de lancer FFmpeg : {e}")))?;
+
+    let stdout = child.stdout.take();
+    let stderr_handle = child.stderr.take().map(|mut err_pipe| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = err_pipe.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).trim().to_string()
+        })
+    });
+
+    if let Some(out_pipe) = stdout {
+        let mut lines = tokio::io::BufReader::new(out_pipe).lines();
+        let mut last_ratio = 0.0_f64;
+        let mut last_emit = Instant::now()
+            .checked_sub(Duration::from_millis(400))
+            .unwrap_or_else(Instant::now);
+
+        loop {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err((true, "Téléchargement annulé.".to_string()));
+            }
+            match tokio::time::timeout(Duration::from_millis(220), lines.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    let trimmed = line.trim();
+                    let next_ratio = if let Some(us_str) = trimmed.strip_prefix("out_time_us=") {
+                        if expected_duration_secs > 1.0 {
+                            us_str
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|&v| v >= 0.0)
+                                .map(|us| (us / 1_000_000.0 / expected_duration_secs).clamp(0.0, 1.0))
+                        } else {
+                            None
+                        }
+                    } else if let Some(sz_str) = trimmed.strip_prefix("total_size=") {
+                        if expected_bytes > 0 {
+                            sz_str
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|&v| v >= 0.0)
+                                .map(|sz| (sz / expected_bytes as f64).clamp(0.0, 1.0))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let Some(r) = next_ratio {
+                        let clamped = r.max(last_ratio);
+                        let now = Instant::now();
+                        if clamped > last_ratio + 0.004
+                            && now.duration_since(last_emit) >= Duration::from_millis(160)
+                        {
+                            last_ratio = clamped;
+                            last_emit = now;
+                            on_ratio(clamped);
+                        }
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) => break,
+                Err(_) => continue,
+            }
+        }
+    }
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err((true, "Téléchargement annulé.".to_string()));
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| (false, format!("Attente FFmpeg impossible : {e}")))?;
+    let stderr_text = match stderr_handle {
+        Some(h) => h.await.unwrap_or_default(),
+        None => String::new(),
+    };
+
+    if status.success() {
+        on_ratio(1.0);
+        Ok(())
+    } else {
+        Err((false, stderr_text))
+    }
 }
 
 /// High-speed native Rust HLS downloader + FFmpeg remuxer.
@@ -1372,18 +1544,22 @@ where
         })
     });
 
-    // Download video and audio tracks concurrently when both exist (splitting worker budget cleanly)
+    // Share one dynamic worker pool across video & audio tracks so as soon as the tiny audio
+    // track completes, 100% of connection slots automatically dedicate themselves to video.
+    let workers = concurrency.clamp(1, 24);
+    let shared_sem = Arc::new(Semaphore::new(workers));
+    let max_buffered = (workers * 2).clamp(12, 32);
+
     match (&video_pl_opt, &video_temp, &audio_pl_opt, &audio_temp) {
         (Some(v_pl), Some(v_path), Some(a_pl), Some(a_path)) => {
-            let v_workers = ((concurrency * 2) / 3).max(2);
-            let a_workers = (concurrency.saturating_sub(v_workers)).max(2);
             let (r_v, r_a) = tokio::join!(
                 download_track_sequential(
                     client,
                     v_pl,
                     effective_referer.as_deref(),
                     v_path,
-                    v_workers,
+                    Arc::clone(&shared_sem),
+                    max_buffered,
                     Arc::clone(&cancel_flag),
                     Arc::clone(&global_completed),
                     Arc::clone(&global_bytes),
@@ -1396,7 +1572,8 @@ where
                     a_pl,
                     effective_referer.as_deref(),
                     a_path,
-                    a_workers,
+                    Arc::clone(&shared_sem),
+                    max_buffered,
                     Arc::clone(&cancel_flag),
                     Arc::clone(&global_completed),
                     Arc::clone(&global_bytes),
@@ -1414,7 +1591,8 @@ where
                 v_pl,
                 effective_referer.as_deref(),
                 v_path,
-                concurrency,
+                shared_sem,
+                max_buffered,
                 Arc::clone(&cancel_flag),
                 Arc::clone(&global_completed),
                 Arc::clone(&global_bytes),
@@ -1430,7 +1608,8 @@ where
                 a_pl,
                 effective_referer.as_deref(),
                 a_path,
-                concurrency,
+                shared_sem,
+                max_buffered,
                 Arc::clone(&cancel_flag),
                 Arc::clone(&global_completed),
                 Arc::clone(&global_bytes),
@@ -1454,14 +1633,16 @@ where
         return Err(HlsDownloadError::Cancelled);
     }
 
-    // Phase 2: Fast local FFmpeg remux (or audio extraction) inside staging_dir
+    // Phase 2: Fast local FFmpeg remux (or audio extraction) with live progress streaming
+    // (`94% -> 99.5%`) so the bar never stalls statically during large multi-GB muxing.
+    let avg_dl_speed = downloaded_bytes as f64 / download_elapsed.as_secs_f64().max(0.05);
     on_progress(HlsProgress {
         completed_segments: total_segments,
         total_segments,
         downloaded_bytes,
         total_estimated_bytes: Some(downloaded_bytes),
-        percent: 96.0,
-        speed_bps: downloaded_bytes as f64 / download_elapsed.as_secs_f64().max(0.05),
+        percent: 94.2,
+        speed_bps: avg_dl_speed,
         eta_secs: Some(0),
         stage: "remuxing",
     });
@@ -1474,9 +1655,17 @@ where
     let cover_attached = cover_path.is_some()
         && (can_embed_cover_mp4 || can_embed_cover_mkv || can_embed_cover_audio);
 
-    let run_remux = |use_aac_bsf: bool| {
+    let build_remux_cmd = |use_aac_bsf: bool| {
         let mut cmd = hidden_tokio_command(ffmpeg_path);
-        cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"]);
+        cmd.args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-progress",
+            "pipe:1",
+        ]);
 
         let has_both = video_temp.is_some() && audio_temp.is_some();
         let mut input_count = 0usize;
@@ -1598,20 +1787,45 @@ where
         cmd
     };
 
-    let any_ts = video_pl_opt.as_ref().is_some_and(|p| !p.is_fmp4)
-        || audio_pl_opt.as_ref().is_some_and(|p| !p.is_fmp4);
-    let mut output = run_remux(any_ts)
-        .output()
-        .await
-        .map_err(|e| HlsDownloadError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
+    let audio_is_ts = audio_pl_opt
+        .as_ref()
+        .or(video_pl_opt.as_ref())
+        .is_some_and(|p| !p.is_fmp4);
+
+    let emit_remux_ratio = |ratio: f64| {
+        let pct = (94.2 + ratio.clamp(0.0, 1.0) * 5.3).clamp(94.2, 99.5);
+        on_progress(HlsProgress {
+            completed_segments: total_segments,
+            total_segments,
+            downloaded_bytes,
+            total_estimated_bytes: Some(downloaded_bytes),
+            percent: pct,
+            speed_bps: avg_dl_speed,
+            eta_secs: Some(0),
+            stage: "remuxing",
+        });
+    };
+
+    let mut remux_res = run_ffmpeg_with_live_progress(
+        build_remux_cmd(audio_is_ts),
+        duration_secs,
+        downloaded_bytes,
+        &cancel_flag,
+        emit_remux_ratio,
+    )
+    .await;
 
     // Retry without `-bsf:a aac_adtstoasc` if the audio stream is non-AAC (e.g. MP3/AC3 in MPEG-TS)
-    if (!output.status.success() || !out_path.is_file()) && any_ts && !is_audio_mode {
+    if matches!(remux_res, Err((false, _))) && audio_is_ts && !is_audio_mode {
         let _ = std::fs::remove_file(&out_path);
-        output = run_remux(false)
-            .output()
-            .await
-            .map_err(|e| HlsDownloadError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
+        remux_res = run_ffmpeg_with_live_progress(
+            build_remux_cmd(false),
+            duration_secs,
+            downloaded_bytes,
+            &cancel_flag,
+            emit_remux_ratio,
+        )
+        .await;
     }
 
     // Clean up raw intermediate stream & cover files immediately
@@ -1625,13 +1839,25 @@ where
         let _ = std::fs::remove_file(cp);
     }
 
-    if !output.status.success() || !out_path.is_file() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(HlsDownloadError::Failed(if stderr.is_empty() {
-            "Échec du remuxage FFmpeg du flux HLS.".to_string()
-        } else {
-            format!("Échec du remuxage FFmpeg : {stderr}")
-        }));
+    match remux_res {
+        Ok(()) if out_path.is_file() => {}
+        Err((true, _)) => {
+            let _ = std::fs::remove_file(&out_path);
+            return Err(HlsDownloadError::Cancelled);
+        }
+        Err((false, stderr)) => {
+            let _ = std::fs::remove_file(&out_path);
+            return Err(HlsDownloadError::Failed(if stderr.is_empty() {
+                "Échec du remuxage FFmpeg du flux HLS.".to_string()
+            } else {
+                format!("Échec du remuxage FFmpeg : {stderr}")
+            }));
+        }
+        Ok(()) => {
+            return Err(HlsDownloadError::Failed(
+                "Échec du remuxage FFmpeg du flux HLS.".to_string(),
+            ));
+        }
     }
 
     let remux_elapsed = remux_start.elapsed();

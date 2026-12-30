@@ -102,6 +102,39 @@ export function localizeStageLabel(
 
   const exact: Record<string, { en: string; ru: string }> = {
     "Téléchargement...": { en: "Downloading...", ru: "Загрузка..." },
+    "Téléchargement HTTP rapide...": {
+      en: "Fast HTTP download...",
+      ru: "Быстрая HTTP-загрузка...",
+    },
+    "Téléchargement HLS natif...": {
+      en: "Native HLS download...",
+      ru: "Быстрая HLS-загрузка...",
+    },
+    "Assemblage FFmpeg...": {
+      en: "FFmpeg muxing...",
+      ru: "Сборка FFmpeg...",
+    },
+    "En attente...": { en: "Queued...", ru: "В очереди..." },
+    "En attente dans la file...": {
+      en: "Waiting in queue...",
+      ru: "Ожидание в очереди...",
+    },
+    "Démarrage du téléchargement...": {
+      en: "Starting download...",
+      ru: "Запуск загрузки...",
+    },
+    "Résolution du lecteur Coflix...": {
+      en: "Resolving Coflix server...",
+      ru: "Поиск потока Coflix...",
+    },
+    "Extraction du flux Sharecloudy...": {
+      en: "Extracting Sharecloudy stream...",
+      ru: "Извлечение потока Sharecloudy...",
+    },
+    "Actualisation du flux YouTube...": {
+      en: "Refreshing YouTube stream...",
+      ru: "Обновление потока YouTube...",
+    },
     "Analyse du média...": { en: "Analyzing media...", ru: "Анализ медиа..." },
     "Analyse du fichier local...": {
       en: "Analyzing local file...",

@@ -12,6 +12,7 @@ export interface Translations {
     updateAvailable: string;
     updateAvailableTooltip: string;
     openGithub: string;
+    openReleaseNotes: string;
     devVersion: string;
   };
   home: {
@@ -57,6 +58,31 @@ export interface Translations {
     downloadSelectedEpisodes: (count: number) => string;
     episodeQueuedLabel: string;
     episodesListAria: string;
+    seasonsCount: (count: number) => string;
+    seasonTabLabel: (num: number) => string;
+    seasonsTabsAria: string;
+    selectSeasonAll: (num: number) => string;
+    deselectSeasonAll: (num: number) => string;
+    selectEntireSeries: string;
+    clearAllEpisodes: string;
+    episodesMultiSeasonSelected: (eps: number, seasons: number) => string;
+    serverPickerLabel: string;
+    serverPickerAria: (epCode: string) => string;
+    serverLoading: string;
+    serverUnavailable: string;
+    serverDirectBadge: string;
+    serverEmbedBadge: string;
+    serverApplyPreset: string;
+    serverPresetBestDirect: string;
+    serverLangAll: string;
+    movieServersHeading: string;
+    playlistQueuedHeading: (count: number) => string;
+    playlistSummary: (done: number, total: number, active: number, queued: number) => string;
+    playlistCancelAll: string;
+    playlistShowQueue: string;
+    playlistHideQueue: string;
+    playlistWaitingLabel: string;
+    playlistConcurrencyHint: string;
     retryLinkTitle: string;
     retry: string;
     clearErrorAria: string;
@@ -270,7 +296,8 @@ const FR: Translations = {
     updateAvailable: "Mise à jour",
     updateAvailableTooltip: "Mise à jour disponible pour DOWN+, yt-dlp ou FFmpeg",
     openGithub: "Ouvrir le dépôt GitHub DOWN+",
-    devVersion: "v26.12.31",
+    openReleaseNotes: "Voir les nouveautés de cette version",
+    devVersion: "v27.0.0-beta",
   },
   home: {
     ariaHome: "Accueil DOWN+",
@@ -327,6 +354,42 @@ const FR: Translations = {
       count > 1 ? `Télécharger ${count} épisodes` : `Télécharger ${count} épisode`,
     episodeQueuedLabel: "En file",
     episodesListAria: "Épisodes disponibles",
+    seasonsCount: (count) => (count > 1 ? `${count} saisons` : `${count} saison`),
+    seasonTabLabel: (num) => `Saison ${num}`,
+    seasonsTabsAria: "Saisons disponibles",
+    selectSeasonAll: (num) => `Toute la S${num}`,
+    deselectSeasonAll: (num) => `Décocher S${num}`,
+    selectEntireSeries: "Toute la série",
+    clearAllEpisodes: "Tout décocher",
+    episodesMultiSeasonSelected: (eps, seasons) =>
+      seasons > 1
+        ? `${eps} épisodes sélectionnés (${seasons} saisons)`
+        : eps > 1
+          ? `${eps} épisodes sélectionnés`
+          : `${eps} épisode sélectionné`,
+    serverPickerLabel: "Lecteur",
+    serverPickerAria: (epCode) => `Choisir le lecteur pour ${epCode}`,
+    serverLoading: "Chargement…",
+    serverUnavailable: "Aucun lecteur",
+    serverDirectBadge: "Direct",
+    serverEmbedBadge: "Embed",
+    serverApplyPreset: "Lecteur par défaut",
+    serverPresetBestDirect: "Auto (meilleur direct)",
+    serverLangAll: "Toutes",
+    movieServersHeading: "Lecteur",
+    playlistQueuedHeading: (count) =>
+      count > 1 ? `File d’attente (${count})` : `File d’attente (${count})`,
+    playlistSummary: (done, total, active, queued) => {
+      const parts = [`${done}/${total} terminé${done > 1 ? "s" : ""}`];
+      if (active > 0) parts.push(`${active} en cours`);
+      if (queued > 0) parts.push(`${queued} en attente`);
+      return parts.join(" • ");
+    },
+    playlistCancelAll: "Tout annuler",
+    playlistShowQueue: "Voir la file",
+    playlistHideQueue: "Réduire",
+    playlistWaitingLabel: "En attente",
+    playlistConcurrencyHint: "Séquentiel · 1 à 1",
     retryLinkTitle: "Réessayer d'analyser ce lien",
     retry: "Réessayer",
     clearErrorAria: "Effacer l'erreur et le lien",
@@ -541,7 +604,8 @@ const EN: Translations = {
     updateAvailable: "Update ready",
     updateAvailableTooltip: "Update available for DOWN+, yt-dlp, or FFmpeg",
     openGithub: "Open DOWN+ GitHub repository",
-    devVersion: "v26.12.31",
+    openReleaseNotes: "View what’s new in this release",
+    devVersion: "v27.0.0-beta",
   },
   home: {
     ariaHome: "DOWN+ Home",
@@ -598,6 +662,41 @@ const EN: Translations = {
       count === 1 ? "Download 1 episode" : `Download ${count} episodes`,
     episodeQueuedLabel: "Queued",
     episodesListAria: "Available episodes",
+    seasonsCount: (count) => (count === 1 ? "1 season" : `${count} seasons`),
+    seasonTabLabel: (num) => `Season ${num}`,
+    seasonsTabsAria: "Available seasons",
+    selectSeasonAll: (num) => `All S${num}`,
+    deselectSeasonAll: (num) => `Uncheck S${num}`,
+    selectEntireSeries: "Whole series",
+    clearAllEpisodes: "Clear all",
+    episodesMultiSeasonSelected: (eps, seasons) =>
+      seasons > 1
+        ? `${eps} episodes selected (${seasons} seasons)`
+        : eps === 1
+          ? "1 episode selected"
+          : `${eps} episodes selected`,
+    serverPickerLabel: "Player",
+    serverPickerAria: (epCode) => `Select player for ${epCode}`,
+    serverLoading: "Loading…",
+    serverUnavailable: "No server",
+    serverDirectBadge: "Direct",
+    serverEmbedBadge: "Embed",
+    serverApplyPreset: "Default player",
+    serverPresetBestDirect: "Auto (best direct)",
+    serverLangAll: "All",
+    movieServersHeading: "Player",
+    playlistQueuedHeading: (count) => `Queue (${count})`,
+    playlistSummary: (done, total, active, queued) => {
+      const parts = [`${done}/${total} done`];
+      if (active > 0) parts.push(`${active} active`);
+      if (queued > 0) parts.push(`${queued} queued`);
+      return parts.join(" • ");
+    },
+    playlistCancelAll: "Cancel all",
+    playlistShowQueue: "Show queue",
+    playlistHideQueue: "Collapse",
+    playlistWaitingLabel: "Queued",
+    playlistConcurrencyHint: "Sequential · 1 by 1",
     retryLinkTitle: "Retry analyzing this link",
     retry: "Retry",
     clearErrorAria: "Clear error and link",
@@ -814,7 +913,8 @@ const RU: Translations = {
     updateAvailable: "Обновление",
     updateAvailableTooltip: "Доступно обновление для DOWN+, yt-dlp или FFmpeg",
     openGithub: "Открыть репозиторий DOWN+ на GitHub",
-    devVersion: "v26.12.31",
+    openReleaseNotes: "Посмотреть изменения этой версии",
+    devVersion: "v27.0.0-beta",
   },
   home: {
     ariaHome: "Главная DOWN+",
@@ -874,6 +974,40 @@ const RU: Translations = {
       `Скачать ${count} ${ruPlural(count, "эпизод", "эпизода", "эпизодов")}`,
     episodeQueuedLabel: "В очереди",
     episodesListAria: "Доступные эпизоды",
+    seasonsCount: (count) =>
+      `${count} ${ruPlural(count, "сезон", "сезона", "сезонов")}`,
+    seasonTabLabel: (num) => `Сезон ${num}`,
+    seasonsTabsAria: "Доступные сезоны",
+    selectSeasonAll: (num) => `Весь С${num}`,
+    deselectSeasonAll: (num) => `Снять С${num}`,
+    selectEntireSeries: "Весь сериал",
+    clearAllEpisodes: "Сбросить",
+    episodesMultiSeasonSelected: (eps, seasons) =>
+      seasons > 1
+        ? `Выбрано ${eps} ${ruPlural(eps, "эпизод", "эпизода", "эпизодов")} (${seasons} ${ruPlural(seasons, "сезон", "сезона", "сезонов")})`
+        : `Выбрано ${eps} ${ruPlural(eps, "эпизод", "эпизода", "эпизодов")}`,
+    serverPickerLabel: "Плеер",
+    serverPickerAria: (epCode) => `Выбрать плеер для ${epCode}`,
+    serverLoading: "Загрузка…",
+    serverUnavailable: "Нет серверов",
+    serverDirectBadge: "Прямой",
+    serverEmbedBadge: "Плеер",
+    serverApplyPreset: "Плеер по умолчанию",
+    serverPresetBestDirect: "Авто (лучший прямой)",
+    serverLangAll: "Все",
+    movieServersHeading: "Плеер",
+    playlistQueuedHeading: (count) => `Очередь (${count})`,
+    playlistSummary: (done, total, active, queued) => {
+      const parts = [`${done}/${total} готово`];
+      if (active > 0) parts.push(`${active} активно`);
+      if (queued > 0) parts.push(`${queued} в очереди`);
+      return parts.join(" • ");
+    },
+    playlistCancelAll: "Отменить всё",
+    playlistShowQueue: "Показать очередь",
+    playlistHideQueue: "Свернуть",
+    playlistWaitingLabel: "Ожидание",
+    playlistConcurrencyHint: "По очереди · 1 за 1",
     retryLinkTitle: "Повторить анализ ссылки",
     retry: "Повторить",
     clearErrorAria: "Очистить ошибку и ссылку",

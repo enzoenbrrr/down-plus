@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorToast, type ToastItem } from "./components/ErrorToast";
 import { HistoryView } from "./components/HistoryView";
 import { HomeView } from "./components/HomeView";
+import { ReleaseNotesModal } from "./components/ReleaseNotesModal";
 import { SettingsView } from "./components/SettingsView";
 import { SetupModal } from "./components/SetupModal";
 import { Sidebar } from "./components/Sidebar";
 import { UiIcon } from "./components/UiIcon";
+import { getReleaseNoteForVersion, normalizeReleaseVersion } from "./data/releaseNotes";
 import { I18nProvider, getInitialLanguage, normalizeLanguage } from "./i18n";
 import { TRANSLATIONS } from "./i18n/translations";
 import {
@@ -23,6 +25,7 @@ import {
 import { isActiveStatus } from "./utils/formatters";
 import {
   cancelDownload,
+  cancelPlaylist,
   checkToolsUpdates,
   clearCompletedDownloads,
   clearYtdlpCache,
@@ -42,6 +45,7 @@ import {
   saveSettings,
   startConversion,
   startDownload,
+  startPlaylistDownloads,
   subscribeDownloadEvents,
   subscribeFileDragDrop,
   subscribeUpdateLogs,
@@ -242,6 +246,10 @@ export function App() {
   const [appUpdateError, setAppUpdateError] = useState<string | null>(null);
   const [scrollToUpdatesNonce, setScrollToUpdatesNonce] = useState(0);
 
+  // Near-fullscreen "What's New" release notes modal (shown once per installed version)
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const releaseNotesCheckedVersionRef = useRef<string | null>(null);
+
   const downloadsRef = useRef<DownloadItem[]>(downloads);
   downloadsRef.current = downloads;
 
@@ -410,6 +418,33 @@ export function App() {
     });
   }, []);
 
+  const handleStartPlaylistDownloads = useCallback(
+    async (requests: DownloadRequest[], playlistTitle?: string | null) => {
+      if (requests.length === 0) return;
+      if (requests.length === 1) {
+        await handleStartDownload(requests[0]);
+        return;
+      }
+      const createdList = await startPlaylistDownloads(requests, playlistTitle ?? null);
+      if (createdList.length === 0) return;
+      setSessionDownloadIds((prev) => {
+        const existing = new Set(prev);
+        const additions = createdList.map((item) => item.id).filter((id) => !existing.has(id));
+        return [...additions, ...prev];
+      });
+      setDownloads((prev) => {
+        const existing = new Set(prev.map((x) => x.id));
+        const additions = createdList.filter((item) => !existing.has(item.id));
+        return [...additions, ...prev];
+      });
+    },
+    [handleStartDownload]
+  );
+
+  const handleCancelPlaylist = useCallback(async (playlistId: string) => {
+    await cancelPlaylist(playlistId);
+  }, []);
+
   const handleRetryDownload = useCallback(
     async (item: DownloadItem) => {
       await removeDownload(item.id);
@@ -435,8 +470,16 @@ export function App() {
         format: item.format,
         quality: item.quality,
         fps: item.fps,
+        playlistId: item.playlistId ?? null,
+        playlistTitle: item.playlistTitle ?? null,
+        playlistIndex: item.playlistIndex ?? null,
+        playlistTotal: item.playlistTotal ?? null,
+        seasonNumber: item.seasonNumber ?? null,
+        episodeNumber: item.episodeNumber ?? null,
+        serverLabel: item.serverLabel ?? null,
+        coflix: item.coflix ?? null,
         probed:
-          item.referer || item.customFilename || item.thumbnail
+          item.referer || item.customFilename || item.thumbnail || item.coflix
             ? {
                 url: item.url,
                 title: item.title,
@@ -1008,6 +1051,58 @@ export function App() {
     toolsStatus && !setupDismissed && (hasMissingTool || setupInstalling || setupFinished)
   );
 
+  const activeReleaseNote = useMemo(
+    () => getReleaseNoteForVersion(appVersion),
+    [appVersion]
+  );
+
+  // Automatically present the "What's New" dialog once for each newly installed version
+  // (skipped while the first-launch SetupModal is active; also force-openable via `?demo=whatsnew`).
+  useEffect(() => {
+    if (!activeReleaseNote || showSetupModal) return;
+    const versionKey = normalizeReleaseVersion(activeReleaseNote.version);
+    const forceDemo =
+      new URLSearchParams(window.location.search).get("demo") === "whatsnew";
+    if (forceDemo) {
+      if (releaseNotesCheckedVersionRef.current !== "demo") {
+        releaseNotesCheckedVersionRef.current = "demo";
+        setReleaseNotesOpen(true);
+      }
+      return;
+    }
+    if (!toolsStatus) return;
+    if (releaseNotesCheckedVersionRef.current === versionKey) return;
+    releaseNotesCheckedVersionRef.current = versionKey;
+
+    try {
+      const lastSeen = localStorage.getItem("downplus-last-seen-release");
+      if (lastSeen !== versionKey) {
+        setReleaseNotesOpen(true);
+      }
+    } catch {
+      setReleaseNotesOpen(true);
+    }
+  }, [activeReleaseNote, showSetupModal, toolsStatus]);
+
+  const handleCloseReleaseNotes = useCallback(() => {
+    setReleaseNotesOpen(false);
+    if (!activeReleaseNote) return;
+    try {
+      localStorage.setItem(
+        "downplus-last-seen-release",
+        normalizeReleaseVersion(activeReleaseNote.version)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeReleaseNote]);
+
+  const handleOpenReleaseNotes = useCallback(() => {
+    if (activeReleaseNote) {
+      setReleaseNotesOpen(true);
+    }
+  }, [activeReleaseNote]);
+
   const hasToolUpdate = Boolean(
     appUpdate ||
       toolsStatus?.ytdlp.updateAvailable ||
@@ -1057,6 +1152,15 @@ export function App() {
         />
       )}
 
+      {activeReleaseNote && (
+        <ReleaseNotesModal
+          open={releaseNotesOpen && !showSetupModal}
+          entry={activeReleaseNote}
+          reducedAnimations={settings.reducedAnimations}
+          onClose={handleCloseReleaseNotes}
+        />
+      )}
+
       <Sidebar
         activeSection={section}
         onSelectSection={handleSelectSection}
@@ -1065,6 +1169,7 @@ export function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
         onOpenGithub={handleOpenGithub}
+        onOpenReleaseNotes={handleOpenReleaseNotes}
       />
 
       <main className="kino-main">
@@ -1095,7 +1200,9 @@ export function App() {
             onChangeFormat={setFormat}
             onChangeAudioBitrate={setAudioBitrate}
             onStartDownload={handleStartDownload}
+            onStartPlaylistDownloads={handleStartPlaylistDownloads}
             onCancelDownload={handleCancelDownload}
+            onCancelPlaylist={handleCancelPlaylist}
             onRemoveDownload={handleRemoveDownload}
             onRetryDownload={handleRetryDownload}
             onClearSessionCompleted={handleClearSessionCompleted}

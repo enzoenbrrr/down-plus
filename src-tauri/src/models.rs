@@ -65,6 +65,125 @@ pub struct ProbeEpisodeMetaEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CoflixServer {
+    pub index: i32,
+    pub source_group: i32,
+    pub host: String,
+    pub language: String,
+    pub direct: bool,
+    pub active: bool,
+    pub top: bool,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub stream_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoflixEpisode {
+    pub episode_id: i64,
+    pub season: u32,
+    pub number: u32,
+    pub title: String,
+    pub slug: String,
+    pub url: String,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub servers: Vec<CoflixServer>,
+    #[serde(default)]
+    pub servers_loaded: bool,
+    #[serde(default)]
+    pub resolve_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoflixSeason {
+    pub number: u32,
+    pub episode_count: u32,
+    pub episodes: Vec<CoflixEpisode>,
+    #[serde(default)]
+    pub ids_loaded: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoflixResolveSpec {
+    pub base_url: String,
+    pub tmdb_id: String,
+    pub media_type: String, // "movie" | "tv"
+    #[serde(default)]
+    pub year: Option<String>,
+    #[serde(default)]
+    pub post_id: i64,
+    #[serde(default)]
+    pub season: u32,
+    #[serde(default)]
+    pub episode: u32,
+    #[serde(default)]
+    pub tid: i64,
+    #[serde(default)]
+    pub server_index: Option<i32>,
+    #[serde(default)]
+    pub server_host: Option<String>,
+    #[serde(default)]
+    pub server_lang: Option<String>,
+    #[serde(default)]
+    pub server_src: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoflixMediaData {
+    pub base_url: String,
+    pub post_id: i64,
+    pub tmdb_id: String,
+    pub media_type: String, // "movies" | "series" | "animes" | "doramas"
+    pub slug: String,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub rating: Option<f64>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub cast: Vec<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub backdrop: Option<String>,
+    #[serde(default)]
+    pub season_count: u32,
+    #[serde(default)]
+    pub episode_count: u32,
+    #[serde(default)]
+    pub initial_season: Option<u32>,
+    #[serde(default)]
+    pub initial_episode: Option<u32>,
+    #[serde(default)]
+    pub servers: Vec<CoflixServer>,
+    #[serde(default)]
+    pub seasons: Vec<CoflixSeason>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoflixEpisodeServersEvent {
+    pub url: String,
+    pub season: u32,
+    pub episode: u32,
+    pub episode_id: i64,
+    pub servers: Vec<CoflixServer>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProbedMedia {
     pub url: String,
     pub title: String,
@@ -91,6 +210,8 @@ pub struct ProbedMedia {
     pub custom_filename: Option<String>,
     #[serde(default)]
     pub episodes: Vec<ProbedEpisode>,
+    #[serde(default)]
+    pub coflix: Option<CoflixMediaData>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +274,22 @@ pub struct DownloadRequest {
     pub fps: String,
     #[serde(default)]
     pub probed: Option<ProbedMedia>,
+    #[serde(default)]
+    pub playlist_id: Option<String>,
+    #[serde(default)]
+    pub playlist_title: Option<String>,
+    #[serde(default)]
+    pub playlist_index: Option<u32>,
+    #[serde(default)]
+    pub playlist_total: Option<u32>,
+    #[serde(default)]
+    pub season_number: Option<u32>,
+    #[serde(default)]
+    pub episode_number: Option<u32>,
+    #[serde(default)]
+    pub server_label: Option<String>,
+    #[serde(default)]
+    pub coflix: Option<CoflixResolveSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -199,6 +336,22 @@ pub struct DownloadItem {
     pub job_kind: Option<String>,
     #[serde(default)]
     pub save_next_to_source: Option<bool>,
+    #[serde(default)]
+    pub playlist_id: Option<String>,
+    #[serde(default)]
+    pub playlist_title: Option<String>,
+    #[serde(default)]
+    pub playlist_index: Option<u32>,
+    #[serde(default)]
+    pub playlist_total: Option<u32>,
+    #[serde(default)]
+    pub season_number: Option<u32>,
+    #[serde(default)]
+    pub episode_number: Option<u32>,
+    #[serde(default)]
+    pub server_label: Option<String>,
+    #[serde(default)]
+    pub coflix: Option<CoflixResolveSpec>,
     pub created_at: String,
     pub completed_at: Option<String>,
 }

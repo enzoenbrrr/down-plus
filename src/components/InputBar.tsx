@@ -23,6 +23,9 @@ import {
   VIDEO_QUALITIES,
   isAudioFormat,
   type AppLanguage,
+  type CoflixEpisode,
+  type CoflixMediaData,
+  type CoflixServer,
   type ConversionRequest,
   type DownloadRequest,
   type LocalMediaInfo,
@@ -38,12 +41,22 @@ import {
   formatQualityLabel,
 } from "../utils/formatters";
 import {
+  coflixLoadSeasonServers,
+  coflixResolveEpisodeServers,
   isTauriRuntime,
   probeMedia,
+  subscribeCoflixEpisodeServers,
   subscribeProbeEpisodeMeta,
   subscribeProbePartial,
 } from "../utils/tauriBridge";
 import { Liquid } from "liquid-gooey";
+import {
+  CoflixPanel,
+  formatCoflixServerLabel,
+  formatSeasonEpisodeCode,
+  makeCoflixEpisodeKey,
+  pickDefaultCoflixServer,
+} from "./CoflixPanel";
 import { LiquidGlassGroup } from "./LiquidGlassGroup";
 import { SourceBadge } from "./SourceBadge";
 import { UiIcon } from "./UiIcon";
@@ -70,6 +83,10 @@ interface InputBarProps {
   onChangeFormat: (format: string) => void;
   onChangeAudioBitrate: (bitrate: string) => void;
   onSubmit: (request: DownloadRequest) => Promise<void>;
+  onSubmitPlaylist: (
+    requests: DownloadRequest[],
+    playlistTitle?: string | null
+  ) => Promise<void>;
   onError: (title: string, message: string) => void;
 }
 
@@ -320,6 +337,7 @@ interface UrlPreviewSnapshot {
   aspectRatio: number | null;
   referer: string | null;
   episodes: ProbedEpisode[];
+  coflix: CoflixMediaData | null;
 }
 
 function getInitialBrowserDemoPreview(): {
@@ -642,6 +660,7 @@ export const InputBar = memo(function InputBar({
   onChangeFormat,
   onChangeAudioBitrate,
   onSubmit,
+  onSubmitPlaylist,
   onError,
 }: InputBarProps) {
   const { lang, t } = useI18n();
@@ -672,6 +691,7 @@ export const InputBar = memo(function InputBar({
         aspectRatio: init.probed.meta.aspectRatio,
         referer: init.probed.referer ?? null,
         episodes: init.probed.episodes ?? [],
+        coflix: init.probed.coflix ?? null,
       };
     }
     if (init.probing) {
@@ -687,6 +707,7 @@ export const InputBar = memo(function InputBar({
         aspectRatio: init.partial?.aspectRatio ?? null,
         referer: init.partial?.referer ?? null,
         episodes: [],
+        coflix: null,
       };
     }
     return null;
@@ -705,6 +726,20 @@ export const InputBar = memo(function InputBar({
   );
   const [queuedEpisodeIds, setQueuedEpisodeIds] = useState<Set<string>>(() => new Set());
   const [submittingEpisodeId, setSubmittingEpisodeId] = useState<string | null>(null);
+
+  // Coflix native movie & multi-season series state
+  const [coflixActiveSeason, setCoflixActiveSeason] = useState<number>(1);
+  const [coflixSelectedKeys, setCoflixSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [coflixQueuedKeys, setCoflixQueuedKeys] = useState<Set<string>>(() => new Set());
+  const [coflixSubmittingEpKey, setCoflixSubmittingEpKey] = useState<string | null>(null);
+  const [coflixServerOverrides, setCoflixServerOverrides] = useState<Record<string, CoflixServer>>(
+    {}
+  );
+  const [coflixPrefLang, setCoflixPrefLang] = useState<string | null>(null);
+  const [coflixPrefHost, setCoflixPrefHost] = useState<string | null>(null);
+  const [coflixResolvingEpKey, setCoflixResolvingEpKey] = useState<string | null>(null);
+  const [coflixMovieServerIdx, setCoflixMovieServerIdx] = useState<number | null>(null);
+
   const [inputFocused, setInputFocused] = useState(false);
 
   const [activeQuality, setActiveQuality] = useState<string>(quality);
@@ -814,6 +849,65 @@ export const InputBar = memo(function InputBar({
     };
   }, []);
 
+  // Subscribe to progressive per-episode server lists for Coflix series
+  useEffect(() => {
+    let mounted = true;
+    let cleanup: (() => void) | null = null;
+    subscribeCoflixEpisodeServers((ev) => {
+      if (!mounted) return;
+      const patchCoflix = (cf?: CoflixMediaData | null): CoflixMediaData | null | undefined => {
+        if (!cf || !cf.seasons.length) return cf;
+        let changed = false;
+        const nextSeasons = cf.seasons.map((s) => {
+          if (s.number !== ev.season) return s;
+          let sChanged = false;
+          const nextEps = s.episodes.map((ep) => {
+            if (ep.number !== ev.episode) return ep;
+            sChanged = true;
+            changed = true;
+            return {
+              ...ep,
+              episodeId: ev.episodeId > 0 ? ev.episodeId : ep.episodeId,
+              servers: ev.servers,
+              serversLoaded: true,
+              resolveError: ev.error ?? null,
+            };
+          });
+          return sChanged ? { ...s, idsLoaded: true, episodes: nextEps } : s;
+        });
+        return changed ? { ...cf, seasons: nextSeasons } : cf;
+      };
+
+      const cached = recentProbeCache.get(ev.url);
+      if (cached?.data.coflix) {
+        const patched = patchCoflix(cached.data.coflix);
+        if (patched && patched !== cached.data.coflix) {
+          recentProbeCache.set(ev.url, {
+            data: { ...cached.data, coflix: patched },
+            cachedAt: cached.cachedAt,
+          });
+        }
+      }
+
+      setProbed((prev) => {
+        if (!prev || prev.url !== ev.url || !prev.coflix) return prev;
+        const patched = patchCoflix(prev.coflix);
+        if (!patched || patched === prev.coflix) return prev;
+        return { ...prev, coflix: patched };
+      });
+    }).then((fn) => {
+      if (!mounted) {
+        fn();
+        return;
+      }
+      cleanup = fn;
+    });
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, []);
+
   const uid = useId().replace(/:/g, "");
   const qualityPopId = `pop-q-${uid}`;
   const fpsPopId = `pop-f-${uid}`;
@@ -886,11 +980,27 @@ export const InputBar = memo(function InputBar({
   const convIsLosslessAudio = convFormat === "WAV" || convFormat === "FLAC";
 
   const probedEpisodes = probed?.episodes ?? [];
-  const isProbedSeries = probedEpisodes.length > 0;
-  const selectedEpisodesCount = useMemo(
-    () => probedEpisodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId)).length,
-    [probedEpisodes, selectedEpisodeIds]
-  );
+  const probedCoflix = probed?.coflix ?? null;
+  const isCoflixSeries = Boolean(probedCoflix && probedCoflix.seasons.length > 0);
+  const isProbedSeries = probedEpisodes.length > 0 || isCoflixSeries;
+  const selectedEpisodesCount = useMemo(() => {
+    if (isCoflixSeries && probedCoflix) {
+      let count = 0;
+      for (const s of probedCoflix.seasons) {
+        for (const ep of s.episodes) {
+          if (coflixSelectedKeys.has(makeCoflixEpisodeKey(s.number, ep.number))) {
+            count++;
+          }
+        }
+      }
+      return count;
+    }
+    return probedEpisodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId)).length;
+  }, [isCoflixSeries, probedCoflix, coflixSelectedKeys, probedEpisodes, selectedEpisodeIds]);
+
+  const totalSeriesEpisodesCount = isCoflixSeries
+    ? probedCoflix?.episodeCount ?? 0
+    : probedEpisodes.length;
 
   const hasReadyUrlMetadata = Boolean(
     !isLocalMode &&
@@ -930,6 +1040,7 @@ export const InputBar = memo(function InputBar({
         aspectRatio: probed.meta.aspectRatio,
         referer: probed.referer ?? null,
         episodes: probed.episodes ?? [],
+        coflix: probed.coflix ?? null,
       };
     }
     const partial = partialProbe && partialProbe.url === trimmed ? partialProbe : null;
@@ -945,6 +1056,7 @@ export const InputBar = memo(function InputBar({
       aspectRatio: partial?.aspectRatio ?? null,
       referer: partial?.referer ?? null,
       episodes: [],
+      coflix: null,
     };
   }, [showUrlPreview, probed, trimmed, isProbingCurrentUrl, partialProbe]);
 
@@ -984,7 +1096,9 @@ export const InputBar = memo(function InputBar({
 
   const qualityChoices: string[] = realQualities
     ? ["Max", ...realQualities]
-    : [...VIDEO_QUALITIES];
+    : probed
+      ? ["Max"]
+      : [...VIDEO_QUALITIES];
 
   const effectiveQualityForFps =
     activeQuality === "Max" ? probed?.maxQuality ?? null : activeQuality;
@@ -998,7 +1112,9 @@ export const InputBar = memo(function InputBar({
 
   const fpsChoices: string[] = realFpsForQuality
     ? ["Max", ...realFpsForQuality]
-    : [...VIDEO_FPS_OPTIONS];
+    : probed
+      ? ["Max"]
+      : [...VIDEO_FPS_OPTIONS];
 
   function closePopover(id: string) {
     const el = document.getElementById(id) as (HTMLElement & { hidePopover?: () => void }) | null;
@@ -1028,6 +1144,13 @@ export const InputBar = memo(function InputBar({
     setProbingUrl(null);
     setSelectedEpisodeIds(new Set());
     setQueuedEpisodeIds(new Set());
+    setCoflixSelectedKeys(new Set());
+    setCoflixQueuedKeys(new Set());
+    setCoflixServerOverrides({});
+    setCoflixPrefLang(null);
+    setCoflixPrefHost(null);
+    setCoflixMovieServerIdx(null);
+    setCoflixResolvingEpKey(null);
     setActiveQuality(quality);
     setActiveFps(fps);
     if (isLocalMode) {
@@ -1042,6 +1165,37 @@ export const InputBar = memo(function InputBar({
       setProbed(result);
       setSelectedEpisodeIds(new Set((result.episodes ?? []).map((ep) => ep.lecteurId)));
       setQueuedEpisodeIds(new Set());
+      setCoflixQueuedKeys(new Set());
+      setCoflixServerOverrides({});
+      setCoflixPrefLang(null);
+      setCoflixPrefHost(null);
+      setCoflixResolvingEpKey(null);
+
+      if (result.coflix) {
+        if (result.coflix.seasons.length > 0) {
+          const initSeason = result.coflix.initialSeason ?? result.coflix.seasons[0].number;
+          setCoflixActiveSeason(initSeason);
+          const initKeys = new Set<string>();
+          if (result.coflix.initialEpisode) {
+            initKeys.add(makeCoflixEpisodeKey(initSeason, result.coflix.initialEpisode));
+          } else {
+            const firstSeason = result.coflix.seasons.find((s) => s.number === initSeason);
+            for (const ep of firstSeason?.episodes ?? []) {
+              initKeys.add(makeCoflixEpisodeKey(initSeason, ep.number));
+            }
+          }
+          setCoflixSelectedKeys(initKeys);
+          setCoflixMovieServerIdx(null);
+        } else {
+          setCoflixSelectedKeys(new Set());
+          const bestSrv = pickDefaultCoflixServer(result.coflix.servers);
+          setCoflixMovieServerIdx(bestSrv ? bestSrv.index : null);
+        }
+      } else {
+        setCoflixSelectedKeys(new Set());
+        setCoflixMovieServerIdx(null);
+      }
+
       setPartialProbe(null);
       setProbeError(null);
       const nativeQ = getNativeQualities(result.availableQualities);
@@ -1057,7 +1211,12 @@ export const InputBar = memo(function InputBar({
         if (nativeF && nativeF.length > 0) {
           const nextF = pickClosestOption(fps, nativeF, getFpsRank);
           setActiveFps(nextF);
+        } else {
+          setActiveFps("Max");
         }
+      } else {
+        setActiveQuality("Max");
+        setActiveFps("Max");
       }
       setProbing(false);
       setProbingUrl(null);
@@ -1342,6 +1501,7 @@ export const InputBar = memo(function InputBar({
       format,
       quality: finalQuality,
       fps: finalFps,
+      episodeNumber: Number.parseInt(ep.number.replace(/\D/g, ""), 10) || null,
       probed: {
         ...media,
         url: ep.iframeUrl,
@@ -1354,8 +1514,234 @@ export const InputBar = memo(function InputBar({
         },
         videoSizes: Object.keys(epVideoSizes).length > 0 ? epVideoSizes : media.videoSizes,
         episodes: [],
+        coflix: null,
       },
     };
+  }
+
+  function buildCoflixEpisodeDownloadRequest(
+    media: ProbedMedia,
+    cf: CoflixMediaData,
+    ep: CoflixEpisode,
+    finalQuality: string,
+    finalFps: string
+  ): DownloadRequest {
+    const epKey = makeCoflixEpisodeKey(ep.season, ep.number);
+    const epCode = formatSeasonEpisodeCode(ep.season, ep.number);
+    const chosenSrv =
+      coflixServerOverrides[epKey] ??
+      pickDefaultCoflixServer(ep.servers, coflixPrefLang, coflixPrefHost);
+    const srvLabel = chosenSrv
+      ? formatCoflixServerLabel(chosenSrv)
+      : coflixPrefHost && coflixPrefLang
+        ? `${coflixPrefHost} • ${coflixPrefLang}`
+        : coflixPrefHost || coflixPrefLang || null;
+    const baseTitle = media.customFilename || media.title;
+    const fullTitle = `${baseTitle} - ${epCode}`;
+    const customFilename = fullTitle;
+
+    return {
+      url: ep.url || media.url,
+      mode,
+      format,
+      quality: finalQuality,
+      fps: finalFps,
+      playlistTitle: media.title,
+      seasonNumber: ep.season,
+      episodeNumber: ep.number,
+      serverLabel: srvLabel,
+      coflix: {
+        baseUrl: cf.baseUrl,
+        tmdbId: cf.tmdbId,
+        mediaType: "tv",
+        year: media.meta.releaseYear ?? null,
+        postId: cf.postId,
+        season: ep.season,
+        episode: ep.number,
+        tid: ep.episodeId,
+        serverIndex: chosenSrv ? chosenSrv.index : null,
+        serverHost: chosenSrv ? chosenSrv.host : coflixPrefHost,
+        serverLang: chosenSrv ? chosenSrv.language : coflixPrefLang,
+        serverSrc: chosenSrv ? chosenSrv.sourceGroup : null,
+      },
+      probed: {
+        ...media,
+        url: ep.url || media.url,
+        title: fullTitle,
+        customFilename,
+        episodes: [],
+        coflix: null,
+      },
+    };
+  }
+
+  function handleCoflixChangeSeason(seasonNum: number) {
+    setCoflixActiveSeason(seasonNum);
+    const cf = probed?.coflix;
+    if (!probed || !cf) return;
+    const seasonObj = cf.seasons.find((s) => s.number === seasonNum);
+    if (!seasonObj) return;
+    const unloadedNums = seasonObj.episodes
+      .filter((e) => !e.serversLoaded)
+      .map((e) => e.number);
+    if (unloadedNums.length > 0) {
+      coflixLoadSeasonServers({
+        pageUrl: probed.url,
+        baseUrl: cf.baseUrl,
+        postId: cf.postId,
+        tmdbId: cf.tmdbId,
+        season: seasonNum,
+        episodeNumbers: unloadedNums,
+      }).catch(() => {});
+    }
+  }
+
+  function handleCoflixToggleEpisode(seasonNum: number, epNum: number) {
+    const key = makeCoflixEpisodeKey(seasonNum, epNum);
+    setCoflixSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function handleCoflixToggleSeasonAll(seasonNum: number) {
+    const cf = probed?.coflix;
+    const seasonObj = cf?.seasons.find((s) => s.number === seasonNum);
+    if (!seasonObj) return;
+    const keys = seasonObj.episodes.map((ep) => makeCoflixEpisodeKey(seasonNum, ep.number));
+    setCoflixSelectedKeys((prev) => {
+      const next = new Set(prev);
+      const allSelected = keys.length > 0 && keys.every((k) => next.has(k));
+      if (allSelected) {
+        for (const k of keys) next.delete(k);
+      } else {
+        for (const k of keys) next.add(k);
+      }
+      return next;
+    });
+  }
+
+  function handleCoflixSelectEntireSeries() {
+    const cf = probed?.coflix;
+    if (!cf) return;
+    const all = new Set<string>();
+    for (const s of cf.seasons) {
+      for (const ep of s.episodes) {
+        all.add(makeCoflixEpisodeKey(s.number, ep.number));
+      }
+    }
+    setCoflixSelectedKeys(all);
+  }
+
+  function handleCoflixClearAllEpisodes() {
+    setCoflixSelectedKeys(new Set());
+  }
+
+  function handleCoflixSelectEpisodeServer(
+    seasonNum: number,
+    epNum: number,
+    server: CoflixServer
+  ) {
+    const key = makeCoflixEpisodeKey(seasonNum, epNum);
+    setCoflixServerOverrides((prev) => ({ ...prev, [key]: server }));
+  }
+
+  async function handleCoflixRequestEpisodeServers(ep: CoflixEpisode) {
+    const cf = probed?.coflix;
+    if (!probed || !cf) return;
+    const epKey = makeCoflixEpisodeKey(ep.season, ep.number);
+    setCoflixResolvingEpKey(epKey);
+    try {
+      const [resolvedTid, servers] = await coflixResolveEpisodeServers({
+        baseUrl: cf.baseUrl,
+        postId: cf.postId,
+        tmdbId: cf.tmdbId,
+        season: ep.season,
+        episode: ep.number,
+        tid: ep.episodeId,
+      });
+      setProbed((prev) => {
+        if (!prev || !prev.coflix || prev.url !== probed.url) return prev;
+        const nextSeasons = prev.coflix.seasons.map((s) =>
+          s.number !== ep.season
+            ? s
+            : {
+                ...s,
+                episodes: s.episodes.map((e) =>
+                  e.number !== ep.number
+                    ? e
+                    : {
+                        ...e,
+                        episodeId: resolvedTid > 0 ? resolvedTid : e.episodeId,
+                        servers,
+                        serversLoaded: true,
+                        resolveError: null,
+                      }
+                ),
+              }
+        );
+        const updated: ProbedMedia = {
+          ...prev,
+          coflix: { ...prev.coflix, seasons: nextSeasons },
+        };
+        const cached = recentProbeCache.get(prev.url);
+        if (cached) {
+          recentProbeCache.set(prev.url, { data: updated, cachedAt: cached.cachedAt });
+        }
+        return updated;
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setProbed((prev) => {
+        if (!prev || !prev.coflix || prev.url !== probed.url) return prev;
+        const nextSeasons = prev.coflix.seasons.map((s) =>
+          s.number !== ep.season
+            ? s
+            : {
+                ...s,
+                episodes: s.episodes.map((e) =>
+                  e.number !== ep.number
+                    ? e
+                    : { ...e, serversLoaded: true, resolveError: errMsg }
+                ),
+              }
+        );
+        return { ...prev, coflix: { ...prev.coflix, seasons: nextSeasons } };
+      });
+    } finally {
+      setCoflixResolvingEpKey((curr) => (curr === epKey ? null : curr));
+    }
+  }
+
+  function handleCoflixApplyPreset(prefLang: string | null, prefHost: string | null) {
+    setCoflixPrefLang(prefLang);
+    setCoflixPrefHost(prefHost);
+    // Clear manual per-episode overrides when user explicitly picks a global default preset
+    setCoflixServerOverrides({});
+  }
+
+  async function handleQuickDownloadCoflixEpisode(ep: CoflixEpisode) {
+    const cf = probed?.coflix;
+    if (!probed || !cf || submitting || coflixSubmittingEpKey) return;
+    const epKey = makeCoflixEpisodeKey(ep.season, ep.number);
+    setCoflixSubmittingEpKey(epKey);
+    try {
+      const { finalQuality, finalFps } = resolveVideoDownloadSpecs(probed);
+      await onSubmit(buildCoflixEpisodeDownloadRequest(probed, cf, ep, finalQuality, finalFps));
+      setCoflixQueuedKeys((prev) => {
+        const next = new Set(prev);
+        next.add(epKey);
+        return next;
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const parsed = humanizeLinkError(rawMsg, t);
+      onError(parsed.title, parsed.message);
+    } finally {
+      setCoflixSubmittingEpKey(null);
+    }
   }
 
   function toggleEpisodeSelection(lecteurId: string) {
@@ -1447,12 +1833,63 @@ export const InputBar = memo(function InputBar({
       const media = probed;
       const { finalQuality, finalFps } = resolveVideoDownloadSpecs(media);
 
+      if (media.coflix && media.coflix.seasons.length > 0) {
+        const cf = media.coflix;
+        const chosenRequests: DownloadRequest[] = [];
+        for (const s of cf.seasons) {
+          for (const ep of s.episodes) {
+            if (coflixSelectedKeys.has(makeCoflixEpisodeKey(s.number, ep.number))) {
+              chosenRequests.push(
+                buildCoflixEpisodeDownloadRequest(media, cf, ep, finalQuality, finalFps)
+              );
+            }
+          }
+        }
+        if (chosenRequests.length === 0) return;
+        await onSubmitPlaylist(chosenRequests, media.title);
+        clearInputAndPreview();
+        return;
+      }
+
       if (media.episodes && media.episodes.length > 0) {
         const chosen = media.episodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId));
         if (chosen.length === 0) return;
-        for (const ep of chosen) {
-          await onSubmit(buildEpisodeDownloadRequest(media, ep, finalQuality, finalFps));
-        }
+        const requests = chosen.map((ep) =>
+          buildEpisodeDownloadRequest(media, ep, finalQuality, finalFps)
+        );
+        await onSubmitPlaylist(requests, media.title);
+        clearInputAndPreview();
+        return;
+      }
+
+      if (media.coflix) {
+        const cf = media.coflix;
+        const chosenSrv =
+          cf.servers.find((s) => s.index === coflixMovieServerIdx) ??
+          pickDefaultCoflixServer(cf.servers);
+        await onSubmit({
+          url: media.url,
+          mode,
+          format,
+          quality: finalQuality,
+          fps: finalFps,
+          serverLabel: chosenSrv ? formatCoflixServerLabel(chosenSrv) : null,
+          coflix: {
+            baseUrl: cf.baseUrl,
+            tmdbId: cf.tmdbId,
+            mediaType: "movie",
+            year: media.meta.releaseYear ?? null,
+            postId: cf.postId,
+            season: 0,
+            episode: 0,
+            tid: 0,
+            serverIndex: chosenSrv ? chosenSrv.index : null,
+            serverHost: chosenSrv ? chosenSrv.host : null,
+            serverLang: chosenSrv ? chosenSrv.language : null,
+            serverSrc: chosenSrv ? chosenSrv.sourceGroup : null,
+          },
+          probed: { ...media, coflix: null },
+        });
         clearInputAndPreview();
         return;
       }
@@ -1558,7 +1995,13 @@ export const InputBar = memo(function InputBar({
     : t.input.placeholderIdle;
 
   const activeEpisodes = activeUrlPreview?.episodes ?? [];
-  const isSeriesPreview = activeEpisodes.length > 0;
+  const activeCoflix = activeUrlPreview?.coflix ?? null;
+  const isCoflixSeriesPreview = Boolean(activeCoflix && activeCoflix.seasons.length > 0);
+  const isCoflixMoviePreview = Boolean(activeCoflix && activeCoflix.seasons.length === 0);
+  const isSeriesPreview = activeEpisodes.length > 0 || isCoflixSeriesPreview;
+  const isExpandedSeriesCard = Boolean(
+    showPreview && activePreviewKind === "url" && isSeriesPreview
+  );
 
   const sendTitle = isLocalMode
     ? hasReadyLocalFiles
@@ -1569,7 +2012,7 @@ export const InputBar = memo(function InputBar({
     : isProbedSeries
       ? selectedEpisodesCount > 0
         ? t.input.downloadSelectedEpisodes(selectedEpisodesCount)
-        : t.input.episodesSelectedCount(0, probedEpisodes.length)
+        : t.input.episodesSelectedCount(0, totalSeriesEpisodesCount)
       : hasReadyUrlMetadata
         ? t.input.sendDownload
         : probing
@@ -1594,6 +2037,7 @@ export const InputBar = memo(function InputBar({
     showPreview &&
     hasReadySubmission &&
     !isSeriesPreview &&
+    !isCoflixMoviePreview &&
     (activePreviewKind === "url" || activePreviewKind === "local");
 
   function handlePreviewCardClick(e: MouseEvent<HTMLDivElement>) {
@@ -2020,7 +2464,7 @@ export const InputBar = memo(function InputBar({
   );
 
   return (
-    <div className="kino-input-stack">
+    <div className={`kino-input-stack ${isExpandedSeriesCard ? "is-series-expanded" : ""}`}>
       <LiquidGlassGroup
         isOpen={showPreview}
         cornerRadius={20}
@@ -2224,7 +2668,7 @@ export const InputBar = memo(function InputBar({
 
           {activePreviewKind === "url" && activeUrlPreview && (
             <div
-              className={`kino-preview-card has-footer ${activeUrlPreview.probing ? "is-probing" : ""}`}
+              className={`kino-preview-card has-footer ${activeUrlPreview.probing ? "is-probing" : ""} ${isSeriesPreview ? "is-series" : ""} ${activeCoflix ? "is-coflix" : ""}`}
               aria-live="polite"
               aria-busy={activeUrlPreview.probing || undefined}
             >
@@ -2262,12 +2706,22 @@ export const InputBar = memo(function InputBar({
 
                 <div className="kino-preview-info">
                   {activeUrlPreview.title ? (
-                    <p
-                      className="kino-preview-title kino-field-reveal"
-                      title={activeUrlPreview.title}
-                    >
-                      {activeUrlPreview.title}
-                    </p>
+                    <div className="kino-preview-title-line">
+                      <p
+                        className="kino-preview-title kino-field-reveal"
+                        title={activeUrlPreview.title}
+                      >
+                        {activeUrlPreview.title}
+                      </p>
+                      {activeCoflix?.originalTitle && (
+                        <span
+                          className="kino-preview-orig-title kino-field-reveal"
+                          title={activeCoflix.originalTitle}
+                        >
+                          {activeCoflix.originalTitle}
+                        </span>
+                      )}
+                    </div>
                   ) : (
                     <span className="kino-skeleton kino-skeleton-title" aria-hidden="true" />
                   )}
@@ -2280,7 +2734,27 @@ export const InputBar = memo(function InputBar({
                       showLabel
                     />
 
-                    {isSeriesPreview && (
+                    {activeCoflix?.rating && activeCoflix.rating > 0 && (
+                      <span className="kino-preview-meta-item is-rating kino-field-reveal">
+                        <UiIcon name="star" size={11} />
+                        <span>{activeCoflix.rating.toFixed(1)}</span>
+                      </span>
+                    )}
+
+                    {isCoflixSeriesPreview && activeCoflix && (
+                      <>
+                        <span className="kino-preview-meta-item kino-field-reveal">
+                          <UiIcon name="layers" size={11} />
+                          <span>{t.input.seasonsCount(activeCoflix.seasonCount)}</span>
+                        </span>
+                        <span className="kino-preview-meta-item kino-field-reveal">
+                          <UiIcon name="film" size={11} />
+                          <span>{t.input.episodesCount(activeCoflix.episodeCount)}</span>
+                        </span>
+                      </>
+                    )}
+
+                    {!isCoflixSeriesPreview && isSeriesPreview && (
                       <span className="kino-preview-meta-item kino-field-reveal">
                         <UiIcon name="film" size={11} />
                         <span>{t.input.episodesCount(activeEpisodes.length)}</span>
@@ -2320,15 +2794,66 @@ export const InputBar = memo(function InputBar({
                     ) : activeUrlPreview.probing ? (
                       <span className="kino-skeleton kino-skeleton-meta-lg" aria-hidden="true" />
                     ) : null}
+
+                    {activeCoflix && activeCoflix.genres.length > 0 && (
+                      <span
+                        className="kino-preview-meta-item kino-preview-meta-genres kino-field-reveal"
+                        title={activeCoflix.genres.join(", ")}
+                      >
+                        <UiIcon name="theater-masks" size={11} />
+                        <span>{activeCoflix.genres.slice(0, 3).join(", ")}</span>
+                      </span>
+                    )}
                   </div>
+
+                  {activeCoflix?.description && (
+                    <p
+                      className="kino-preview-synopsis kino-field-reveal"
+                      title={activeCoflix.description}
+                    >
+                      {activeCoflix.description}
+                    </p>
+                  )}
                 </div>
 
                 <div className="kino-preview-right">
+                  {isProbedSeries && selectedEpisodesCount > 0 && (
+                    <span className="kino-send-count-pill" aria-hidden="true">
+                      {selectedEpisodesCount}
+                    </span>
+                  )}
                   {previewSendButton}
                 </div>
               </div>
 
-              {isSeriesPreview && (
+              {activeCoflix && (
+                <CoflixPanel
+                  coflix={activeCoflix}
+                  showPreview={showPreview}
+                  isDisabled={isDisabled}
+                  selectedMovieServerIndex={coflixMovieServerIdx}
+                  onSelectMovieServer={setCoflixMovieServerIdx}
+                  activeSeason={coflixActiveSeason}
+                  onChangeSeason={handleCoflixChangeSeason}
+                  selectedEpisodeKeys={coflixSelectedKeys}
+                  queuedEpisodeKeys={coflixQueuedKeys}
+                  submittingEpisodeKey={coflixSubmittingEpKey}
+                  episodeServerOverrides={coflixServerOverrides}
+                  preferredLang={coflixPrefLang}
+                  preferredHost={coflixPrefHost}
+                  resolvingEpisodeKey={coflixResolvingEpKey}
+                  onToggleEpisode={handleCoflixToggleEpisode}
+                  onToggleSeasonAll={handleCoflixToggleSeasonAll}
+                  onSelectEntireSeries={handleCoflixSelectEntireSeries}
+                  onClearAllEpisodes={handleCoflixClearAllEpisodes}
+                  onSelectEpisodeServer={handleCoflixSelectEpisodeServer}
+                  onRequestEpisodeServers={handleCoflixRequestEpisodeServers}
+                  onApplyPreset={handleCoflixApplyPreset}
+                  onQuickDownloadEpisode={handleQuickDownloadCoflixEpisode}
+                />
+              )}
+
+              {!activeCoflix && isSeriesPreview && (
                 <div className="kino-episodes-section">
                   <div className="kino-episodes-head">
                     <span className="kino-episodes-count">
