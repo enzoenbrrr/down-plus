@@ -28,6 +28,71 @@ export interface ReleaseNoteEntry {
  */
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: "27.0.0-beta.3",
+    content: {
+      fr: {
+        headline: "Nouveautés",
+        date: "31 décembre 2026",
+        ctaLabel: "Découvrir",
+        closeAria: "Fermer les nouveautés",
+        highlights: [
+          {
+            icon: "bolt",
+            title: "Enchaînement instantané",
+            description:
+              "Dans les playlists et Mix YouTube, la vidéo suivante est pré-analysée en arrière-plan pour démarrer sans attente.",
+          },
+          {
+            icon: "list-check",
+            title: "Playlists & Mix YouTube",
+            description:
+              "Sélectionnez toute une playlist, un Mix ou quelques vidéos dans une liste épurée.",
+          },
+        ],
+      },
+      en: {
+        headline: "What’s new",
+        date: "December 31, 2026",
+        ctaLabel: "Explore",
+        closeAria: "Close release notes",
+        highlights: [
+          {
+            icon: "bolt",
+            title: "Instant next-video handoff",
+            description:
+              "YouTube playlists and Mixes now pre-analyze the next video in the background for zero wait between downloads.",
+          },
+          {
+            icon: "list-check",
+            title: "YouTube Playlists & Mixes",
+            description:
+              "Pick an entire playlist, a Mix, or just a few videos in a clean, minimal checklist.",
+          },
+        ],
+      },
+      ru: {
+        headline: "Что нового",
+        date: "31 декабря 2026",
+        ctaLabel: "Начать",
+        closeAria: "Закрыть список изменений",
+        highlights: [
+          {
+            icon: "bolt",
+            title: "Мгновенный переход в плейлистах",
+            description:
+              "В плейлистах и миксах YouTube следующее видео анализируется в фоне и запускается сразу без задержки.",
+          },
+          {
+            icon: "list-check",
+            title: "Плейлисты и миксы YouTube",
+            description:
+              "Скачивайте весь плейлист, микс или только выбранные видео из упрощённого списка.",
+          },
+        ],
+      },
+    },
+  },
+  {
     version: "27.0.0-beta.2",
     content: {
       fr: {

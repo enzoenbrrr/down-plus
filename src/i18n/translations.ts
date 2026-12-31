@@ -311,7 +311,7 @@ const FR: Translations = {
     updateAvailableTooltip: "Mise à jour disponible pour DOWN+, yt-dlp ou FFmpeg",
     openGithub: "Ouvrir le dépôt GitHub DOWN+",
     openReleaseNotes: "Voir les nouveautés de cette version",
-    devVersion: "v27.0.0-beta.2",
+    devVersion: "v27.0.0-beta.3",
   },
   home: {
     ariaHome: "Accueil DOWN+",
@@ -634,7 +634,7 @@ const EN: Translations = {
     updateAvailableTooltip: "Update available for DOWN+, yt-dlp, or FFmpeg",
     openGithub: "Open DOWN+ GitHub repository",
     openReleaseNotes: "View what’s new in this release",
-    devVersion: "v27.0.0-beta.2",
+    devVersion: "v27.0.0-beta.3",
   },
   home: {
     ariaHome: "DOWN+ Home",
@@ -958,7 +958,7 @@ const RU: Translations = {
     updateAvailableTooltip: "Доступно обновление для DOWN+, yt-dlp или FFmpeg",
     openGithub: "Открыть репозиторий DOWN+ на GitHub",
     openReleaseNotes: "Посмотреть изменения этой версии",
-    devVersion: "v27.0.0-beta.2",
+    devVersion: "v27.0.0-beta.3",
   },
   home: {
     ariaHome: "Главная DOWN+",

@@ -4,8 +4,8 @@ use crate::converter::{
     parse_ffmpeg_speed_multiplier, probe_local_media_file,
 };
 use crate::models::{
-    AppSettings, ConversionRequest, DownloadItem, DownloadRequest, LocalMediaInfo, MediaMeta,
-    PlaylistMediaData, PlaylistVideoItem, ProbePartialEvent, ProbedMedia,
+    AppSettings, CardColors, ConversionRequest, DownloadItem, DownloadRequest, LocalMediaInfo,
+    MediaMeta, PlaylistMediaData, PlaylistVideoItem, ProbePartialEvent, ProbedMedia,
 };
 use crate::storage::{load_history, save_history, temp_downloads_root};
 use crate::thumbnail::{
@@ -488,6 +488,7 @@ impl DownloadManager {
                     has_probed,
                     estimated_audio_bytes,
                     None,
+                    None,
                 )
                 .await;
         });
@@ -552,19 +553,59 @@ impl DownloadManager {
         }
         let _ = tokio::task::spawn_blocking(move || save_history(&snapshot_to_save)).await;
 
-        // Strictly sequential 1-by-1 FIFO queue runner: waits for each episode to finish
-        // completely (download + remux + final move) before resolving & starting the next.
+        // Strictly sequential 1-by-1 FIFO queue runner with 1-ahead background pre-probing
+        // for YouTube playlists & Mixes: while video N downloads, video N+1's yt-dlp metadata
+        // & direct HTTP Range stream URLs are resolved in the background so N+1 starts at 0 s
+        // as soon as N completes (Coflix/Sharecloudy items keep just-in-time token resolution).
         let manager = Arc::clone(self);
         let ytdlp_path = ytdlp_bin.path;
         let ffmpeg_path = ffmpeg_bin.map(|b| b.path);
 
         tokio::spawn(async move {
-            for (item, has_probed, estimated_audio_bytes) in prepared {
+            let mut next_prefetch: Option<(
+                String,
+                tokio::task::JoinHandle<Option<(ProbedInfo, Option<CardColors>)>>,
+            )> = None;
+
+            let total_entries = prepared.len();
+            let mut prepared_iter = prepared.into_iter().enumerate().peekable();
+            // Lightweight index of upcoming `(id, url, has_probed, coflix, has_card_colors)` for 1-ahead lookup
+            let mut upcoming: Vec<(String, String, bool, bool, bool)> = Vec::with_capacity(total_entries);
+            // Collect into a Vec to safely peek arbitrary non-cancelled upcoming entries
+            let entries: Vec<(DownloadItem, bool, Option<u64>)> =
+                prepared_iter.by_ref().map(|(_, e)| e).collect();
+            for (it, probed_flag, _) in &entries {
+                upcoming.push((
+                    it.id.clone(),
+                    it.url.clone(),
+                    *probed_flag,
+                    it.coflix.is_some(),
+                    it.card_colors.is_some(),
+                ));
+            }
+
+            for (idx, (item, has_probed, estimated_audio_bytes)) in entries.into_iter().enumerate() {
                 if manager.is_cancelled(&item.id).await {
+                    if next_prefetch
+                        .as_ref()
+                        .is_some_and(|(pref_id, _)| pref_id == &item.id)
+                    {
+                        if let Some((_, handle)) = next_prefetch.take() {
+                            handle.abort();
+                        }
+                    }
                     continue;
                 }
                 let _serial_guard = manager.playlist_serial_lock.lock().await;
                 if manager.is_cancelled(&item.id).await {
+                    if next_prefetch
+                        .as_ref()
+                        .is_some_and(|(pref_id, _)| pref_id == &item.id)
+                    {
+                        if let Some((_, handle)) = next_prefetch.take() {
+                            handle.abort();
+                        }
+                    }
                     continue;
                 }
                 let sem = manager.semaphore.read().await.clone();
@@ -573,7 +614,95 @@ impl DownloadManager {
                 };
                 if manager.is_cancelled(&item.id).await {
                     drop(permit);
+                    if next_prefetch
+                        .as_ref()
+                        .is_some_and(|(pref_id, _)| pref_id == &item.id)
+                    {
+                        if let Some((_, handle)) = next_prefetch.take() {
+                            handle.abort();
+                        }
+                    }
                     continue;
+                }
+
+                // Consume matching in-flight prefetch for the current item (if any)
+                let current_prefetch = match next_prefetch.take() {
+                    Some((pref_id, handle)) if pref_id == item.id => Some(handle),
+                    Some((_, stale_handle)) => {
+                        stale_handle.abort();
+                        None
+                    }
+                    None => None,
+                };
+
+                // Look ahead to the next non-cancelled item that benefits from background pre-probing
+                // (e.g. YouTube playlist / Mix items whose stream URLs aren't cached yet).
+                for (next_id, next_url, next_has_probed, next_is_coflix, next_has_colors) in
+                    upcoming.iter().skip(idx + 1)
+                {
+                    if manager.is_cancelled(next_id).await {
+                        continue;
+                    }
+                    if should_prefetch_playlist_item(next_url, *next_has_probed, *next_is_coflix) {
+                        let mgr_c = Arc::clone(&manager);
+                        let id_c = next_id.clone();
+                        let url_c = next_url.clone();
+                        let ytdlp_c = ytdlp_path.clone();
+                        let ff_c = ffmpeg_path.clone();
+                        let settings_c = settings.clone();
+                        let need_colors = !*next_has_colors;
+                        // Slight stagger on the very first item so video #1's own yt-dlp probe
+                        // gets full CPU/startup priority before video #2's background probe runs.
+                        let stagger_ms = if current_prefetch.is_none() && !has_probed {
+                            1200
+                        } else {
+                            250
+                        };
+
+                        let handle = tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(stagger_ms)).await;
+                            if mgr_c.is_cancelled(&id_c).await {
+                                return None;
+                            }
+                            let mut probe_res = probe_media_metadata_with_err(
+                                &ytdlp_c,
+                                ff_c.as_deref(),
+                                &settings_c,
+                                &url_c,
+                                false,
+                            )
+                            .await;
+                            if let Err(ref err_msg) = probe_res {
+                                if is_http_403_error(err_msg) && !mgr_c.is_cancelled(&id_c).await {
+                                    let _ = clear_ytdlp_cache(&settings_c).await;
+                                    probe_res = probe_media_metadata_with_err(
+                                        &ytdlp_c,
+                                        ff_c.as_deref(),
+                                        &settings_c,
+                                        &url_c,
+                                        true,
+                                    )
+                                    .await;
+                                }
+                            }
+                            let probed = probe_res.ok()?;
+                            if mgr_c.is_cancelled(&id_c).await {
+                                return None;
+                            }
+                            let colors = if need_colors {
+                                match probed.thumbnail.as_deref() {
+                                    Some(thumb) => extract_card_colors_from_url(thumb).await,
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            };
+                            Some((probed, colors))
+                        });
+
+                        next_prefetch = Some((next_id.clone(), handle));
+                    }
+                    break;
                 }
 
                 Arc::clone(&manager)
@@ -586,8 +715,13 @@ impl DownloadManager {
                         has_probed,
                         estimated_audio_bytes,
                         Some(permit),
+                        current_prefetch,
                     )
                     .await;
+            }
+
+            if let Some((_, leftover_handle)) = next_prefetch.take() {
+                leftover_handle.abort();
             }
         });
 
@@ -605,6 +739,9 @@ impl DownloadManager {
         already_probed: bool,
         mut estimated_audio_bytes: Option<u64>,
         pre_acquired_permit: Option<OwnedSemaphorePermit>,
+        prefetched_probe: Option<
+            tokio::task::JoinHandle<Option<(ProbedInfo, Option<CardColors>)>>,
+        >,
     ) {
         let _permit = match pre_acquired_permit {
             Some(p) => p,
@@ -612,18 +749,29 @@ impl DownloadManager {
                 let sem = self.semaphore.read().await.clone();
                 match sem.acquire_owned().await {
                     Ok(p) => p,
-                    Err(_) => return,
+                    Err(_) => {
+                        if let Some(h) = prefetched_probe {
+                            h.abort();
+                        }
+                        return;
+                    }
                 }
             }
         };
 
         if self.is_cancelled(&item.id).await {
+            if let Some(h) = prefetched_probe {
+                h.abort();
+            }
             return;
         }
 
         // Ensure output directory exists
         let output_dir_path = PathBuf::from(&settings.output_dir);
         if let Err(e) = fs::create_dir_all(&output_dir_path) {
+            if let Some(h) = prefetched_probe {
+                h.abort();
+            }
             item.status = "error".to_string();
             item.error = Some(format!("Dossier de sortie inaccessible : {e}"));
             item.stage_label = None;
@@ -636,6 +784,9 @@ impl DownloadManager {
         let staging_dir = match create_staging_dir(&output_dir_path, &item.id) {
             Ok(dir) => dir,
             Err(e) => {
+                if let Some(h) = prefetched_probe {
+                    h.abort();
+                }
                 item.status = "error".to_string();
                 item.error = Some(format!("Impossible de créer le dossier temporaire : {e}"));
                 item.stage_label = None;
@@ -648,15 +799,54 @@ impl DownloadManager {
             .await
             .insert(item.id.clone(), staging_dir.clone());
 
-        // Phase 1: Probe metadata only if not already pre-probed by the input bar
+        // Phase 1: Probe metadata only if not already pre-probed by the input bar.
+        // If a 1-ahead playlist background pre-probe is already finished, reuse it immediately
+        // (0 ms wait, skipping the "Analyse du média..." phase completely).
         if !already_probed {
-            item.status = "fetching_info".to_string();
-            item.stage_label = Some("Analyse du média...".to_string());
-            self.upsert_and_emit(&app, &item, false).await;
+            let mut resolved_probe: Option<(ProbedInfo, Option<CardColors>)> = None;
 
-            if let Ok(probed) =
-                probe_media_metadata_with_err(&ytdlp_path, ffmpeg_path.as_deref(), &settings, &item.url, false).await
-            {
+            if let Some(mut handle) = prefetched_probe {
+                if !handle.is_finished() {
+                    item.status = "fetching_info".to_string();
+                    item.stage_label = Some("Analyse du média...".to_string());
+                    self.upsert_and_emit(&app, &item, false).await;
+                }
+
+                // Wait for the background prefetch while staying immediately responsive to Cancel
+                loop {
+                    if self.is_cancelled(&item.id).await {
+                        handle.abort();
+                        self.cleanup_download_staging(&item.id, &staging_dir).await;
+                        return;
+                    }
+                    match tokio::time::timeout(Duration::from_millis(180), &mut handle).await {
+                        Ok(Ok(res)) => {
+                            resolved_probe = res;
+                            break;
+                        }
+                        Ok(Err(_)) => break,
+                        Err(_) => continue,
+                    }
+                }
+            } else {
+                item.status = "fetching_info".to_string();
+                item.stage_label = Some("Analyse du média...".to_string());
+                self.upsert_and_emit(&app, &item, false).await;
+
+                if let Ok(probed) = probe_media_metadata_with_err(
+                    &ytdlp_path,
+                    ffmpeg_path.as_deref(),
+                    &settings,
+                    &item.url,
+                    false,
+                )
+                .await
+                {
+                    resolved_probe = Some((probed, None));
+                }
+            }
+
+            if let Some((probed, prefetched_colors)) = resolved_probe {
                 if let Some(t) = probed.title {
                     if !t.trim().is_empty() {
                         item.title = t;
@@ -690,6 +880,9 @@ impl DownloadManager {
                 if estimated_audio_bytes.is_none() {
                     estimated_audio_bytes = probed.audio_sizes.get("default").copied();
                 }
+                if item.card_colors.is_none() && prefetched_colors.is_some() {
+                    item.card_colors = prefetched_colors;
+                }
             }
 
             if item.card_colors.is_none() {
@@ -697,6 +890,8 @@ impl DownloadManager {
                     item.card_colors = extract_card_colors_from_url(thumb).await;
                 }
             }
+        } else if let Some(h) = prefetched_probe {
+            h.abort();
         }
 
         if self.is_cancelled(&item.id).await {
@@ -4890,6 +5085,17 @@ fn kill_process_tree_blocking(pid: u32) {
     }
 }
 
+/// Determines whether an upcoming playlist item should be pre-probed 1 step ahead in the
+/// background while the current item downloads (enabled for YouTube playlists / Mixes and
+/// other unprobed yt-dlp streams; skipped for Coflix/Sharecloudy/HLS which resolve fresh
+/// signed CDN tokens strictly just-in-time).
+fn should_prefetch_playlist_item(url: &str, has_probed: bool, is_coflix: bool) -> bool {
+    !has_probed
+        && !is_coflix
+        && !crate::sharecloudy::is_sharecloudy_iframe_url(url)
+        && !is_hls_url(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5301,6 +5507,35 @@ mod tests {
             Some("https://i.ytimg.com/vi/vid2/mqdefault.jpg")
         );
         assert!((parsed.total_duration_secs.unwrap() - 420.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn playlist_lookahead_only_prefetches_unprobed_non_ephemeral_items() {
+        assert!(should_prefetch_playlist_item(
+            "https://www.youtube.com/watch?v=kPa7bsKwL-c",
+            false,
+            false
+        ));
+        assert!(!should_prefetch_playlist_item(
+            "https://www.youtube.com/watch?v=kPa7bsKwL-c",
+            true,
+            false
+        ));
+        assert!(!should_prefetch_playlist_item(
+            "https://coflix.red/episode/bates-motel-1x1/",
+            false,
+            true
+        ));
+        assert!(!should_prefetch_playlist_item(
+            "https://sharecloudy.com/iframe/abc123",
+            false,
+            false
+        ));
+        assert!(!should_prefetch_playlist_item(
+            "https://cdn.example.com/video/master.m3u8",
+            false,
+            false
+        ));
     }
 }
 
