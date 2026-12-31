@@ -1,6 +1,6 @@
 use crate::tools::hidden_tokio_command;
 use reqwest::header::{HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 const HLS_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static HLS_DOWNLOAD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static HLS_FRESH_SOCKET_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn hls_download_client() -> &'static reqwest::Client {
     HLS_DOWNLOAD_CLIENT.get_or_init(|| {
@@ -22,13 +23,92 @@ pub fn hls_download_client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .default_headers(headers)
             .dns_resolver(crate::coflix::doh_dns_resolver())
+            // Independent HTTP/1.1 TCP sockets (aria2c-style): avoids single-socket HTTP/2
+            // congestion collapse, head-of-line blocking, and per-connection CDN shaping.
+            .http1_only()
             .pool_max_idle_per_host(32)
             .pool_idle_timeout(Duration::from_secs(45))
             .tcp_nodelay(true)
-            .connect_timeout(Duration::from_secs(15))
+            .tcp_keepalive(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("failed to build HLS HTTP client")
     })
+}
+
+/// Non-pooled HTTP/1.1 client (`pool_max_idle_per_host(0)`) used exclusively for retries
+/// and head-of-line hedged requests so a throttled or degraded keep-alive TCP socket is
+/// never reused when recovering a straggler segment.
+fn hls_fresh_socket_client() -> &'static reqwest::Client {
+    HLS_FRESH_SOCKET_CLIENT.get_or_init(|| {
+        let mut headers = HeaderMap::new();
+        headers.insert(USER_AGENT, HeaderValue::from_static(HLS_UA));
+        reqwest::Client::builder()
+            .default_headers(headers)
+            .dns_resolver(crate::coflix::doh_dns_resolver())
+            .http1_only()
+            .pool_max_idle_per_host(0)
+            .tcp_nodelay(true)
+            .connect_timeout(Duration::from_secs(8))
+            .build()
+            .expect("failed to build fresh-socket HLS client")
+    })
+}
+
+/// Decides whether to fire a speculative fresh-socket hedged request for the segment
+/// currently blocking ordered output (`next_write_idx`).
+/// Adapts naturally to both gigabit fiber and slow links: only fires when newer segments
+/// have raced well ahead of the head-of-line segment (`pending_len >= 8` after 1.4 s),
+/// or when a single head segment stalls behind any completed segment for >= 3 s.
+fn should_hedge_head(
+    pending_len: usize,
+    head_stuck_elapsed: Duration,
+    hedges_sent: u8,
+) -> bool {
+    match hedges_sent {
+        0 => {
+            (pending_len >= 8 && head_stuck_elapsed >= Duration::from_millis(1400))
+                || (pending_len >= 1 && head_stuck_elapsed >= Duration::from_secs(3))
+        }
+        1 => pending_len >= 12 && head_stuck_elapsed >= Duration::from_secs(5),
+        _ => false,
+    }
+}
+
+/// Sliding-window throughput estimator (3.5 s window) so UI speed reflects real live
+/// bandwidth instead of lagging behind an early CDN burst.
+struct RollingSpeedMeter {
+    started_at: Instant,
+    window: Duration,
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl RollingSpeedMeter {
+    fn new(started_at: Instant) -> Self {
+        Self {
+            started_at,
+            window: Duration::from_millis(3500),
+            samples: VecDeque::with_capacity(64),
+        }
+    }
+
+    fn record_and_speed(&mut self, now: Instant, total_bytes: u64) -> f64 {
+        self.samples.push_back((now, total_bytes));
+        while let Some(&(ts, _)) = self.samples.front() {
+            if now.duration_since(ts) > self.window && self.samples.len() > 2 {
+                self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+        if let Some(&(oldest_ts, oldest_bytes)) = self.samples.front() {
+            let dt = now.duration_since(oldest_ts).as_secs_f64();
+            if dt >= 0.75 && total_bytes >= oldest_bytes {
+                return (total_bytes - oldest_bytes) as f64 / dt;
+            }
+        }
+        total_bytes as f64 / now.duration_since(self.started_at).as_secs_f64().max(0.05)
+    }
 }
 
 /// Decodes `%XX` percent-encoding (and `+` as space) in query values.
@@ -552,6 +632,71 @@ async fn fetch_media_playlist_smart(
     }
 }
 
+async fn read_response_bytes_with_stall_timeout(
+    mut resp: reqwest::Response,
+    chunk_stall_timeout: Duration,
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let cap = resp
+        .content_length()
+        .map(|n| (n as usize).min(32 * 1024 * 1024))
+        .unwrap_or(256 * 1024);
+    let mut buf = Vec::with_capacity(cap);
+
+    loop {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("annulé".to_string());
+        }
+        match tokio::time::timeout(chunk_stall_timeout, resp.chunk()).await {
+            Ok(Ok(Some(chunk))) => buf.extend_from_slice(&chunk),
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => return Err(e.to_string()),
+            Err(_) => {
+                return Err(format!(
+                    "flux figé ({}s sans données)",
+                    chunk_stall_timeout.as_secs()
+                ));
+            }
+        }
+    }
+
+    if buf.is_empty() {
+        Err("segment vide".to_string())
+    } else {
+        Ok(buf)
+    }
+}
+
+/// Single-shot speculative fetch over a guaranteed fresh TCP socket (no keep-alive reuse),
+/// used to rescue a head-of-line straggler segment without touching the primary worker's
+/// retry state or error path.
+async fn download_segment_hedged_fresh(
+    url: &str,
+    referer: Option<&str>,
+    cancel_flag: &AtomicBool,
+) -> Option<Vec<u8>> {
+    if cancel_flag.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut req = hls_fresh_socket_client().get(url);
+    if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
+        req = req.header(REFERER, r);
+        if let Some(orig) = extract_origin_header(r) {
+            req = req.header(ORIGIN, orig);
+        }
+    }
+    let resp = tokio::time::timeout(Duration::from_secs(6), req.send())
+        .await
+        .ok()?
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    read_response_bytes_with_stall_timeout(resp, Duration::from_secs(4), cancel_flag)
+        .await
+        .ok()
+}
+
 async fn download_segment_with_retries(
     client: &reqwest::Client,
     url: &str,
@@ -559,7 +704,7 @@ async fn download_segment_with_retries(
     cancel_flag: &AtomicBool,
 ) -> Result<Vec<u8>, HlsDownloadError> {
     let mut last_err = String::new();
-    let backoffs = [400u64, 1000, 2200, 4500, 8000];
+    let backoffs = [200u64, 600, 1500, 3000, 6000];
     let mut tried_bare = false;
 
     for attempt in 0..=backoffs.len() {
@@ -567,7 +712,26 @@ async fn download_segment_with_retries(
             return Err(HlsDownloadError::Cancelled);
         }
 
-        let mut req = client.get(url).timeout(Duration::from_secs(30));
+        // Fast fail on stalled sockets during early attempts so a single dead TCP connection
+        // never blocks the whole pipeline for 30s; switch to a fresh non-pooled socket on
+        // retries so a degraded/throttled keep-alive connection is never reused.
+        let active_client = if attempt == 0 {
+            client
+        } else {
+            hls_fresh_socket_client()
+        };
+        let header_timeout = match attempt {
+            0 => Duration::from_secs(8),
+            1 => Duration::from_secs(12),
+            _ => Duration::from_secs(18),
+        };
+        let chunk_stall_timeout = match attempt {
+            0 => Duration::from_secs(5),
+            1 => Duration::from_secs(8),
+            _ => Duration::from_secs(12),
+        };
+
+        let mut req = active_client.get(url);
         if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
             req = req.header(REFERER, r);
             if let Some(orig) = extract_origin_header(r) {
@@ -575,14 +739,24 @@ async fn download_segment_with_retries(
             }
         }
 
-        match req.send().await {
-            Ok(resp) => {
+        match tokio::time::timeout(header_timeout, req.send()).await {
+            Ok(Ok(resp)) => {
                 let status = resp.status();
                 if status.is_success() {
-                    match resp.bytes().await {
-                        Ok(data) if !data.is_empty() => return Ok(data.to_vec()),
-                        Ok(_) => last_err = "segment vide".to_string(),
-                        Err(e) => last_err = e.to_string(),
+                    match read_response_bytes_with_stall_timeout(
+                        resp,
+                        chunk_stall_timeout,
+                        cancel_flag,
+                    )
+                    .await
+                    {
+                        Ok(data) => return Ok(data),
+                        Err(e) => {
+                            if cancel_flag.load(Ordering::Relaxed) {
+                                return Err(HlsDownloadError::Cancelled);
+                            }
+                            last_err = e;
+                        }
                     }
                 } else {
                     let code = status.as_u16();
@@ -592,19 +766,25 @@ async fn download_segment_with_retries(
                     if !tried_bare && (code == 400 || code == 403) {
                         tried_bare = true;
                         if let Some((bare, _)) = url.split_once('?') {
-                            let mut bare_req = client.get(bare).timeout(Duration::from_secs(15));
+                            let mut bare_req = hls_fresh_socket_client().get(bare);
                             if let Some(r) = referer.filter(|s| !s.trim().is_empty()) {
                                 bare_req = bare_req.header(REFERER, r);
                                 if let Some(orig) = extract_origin_header(r) {
                                     bare_req = bare_req.header(ORIGIN, orig);
                                 }
                             }
-                            if let Ok(bare_resp) = bare_req.send().await {
+                            if let Ok(Ok(bare_resp)) =
+                                tokio::time::timeout(Duration::from_secs(10), bare_req.send()).await
+                            {
                                 if bare_resp.status().is_success() {
-                                    if let Ok(data) = bare_resp.bytes().await {
-                                        if !data.is_empty() {
-                                            return Ok(data.to_vec());
-                                        }
+                                    if let Ok(data) = read_response_bytes_with_stall_timeout(
+                                        bare_resp,
+                                        chunk_stall_timeout,
+                                        cancel_flag,
+                                    )
+                                    .await
+                                    {
+                                        return Ok(data);
                                     }
                                 }
                             }
@@ -615,8 +795,11 @@ async fn download_segment_with_retries(
                     }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 last_err = e.to_string();
+            }
+            Err(_) => {
+                last_err = format!("délai de réponse dépassé ({}s)", header_timeout.as_secs());
             }
         }
 
@@ -676,24 +859,27 @@ where
         ));
     }
 
-    let window_limit = max_buffered.clamp(8, 36);
+    let window_limit = max_buffered.clamp(48, 144);
     let window_sem = Arc::new(Semaphore::new(window_limit));
     let (tx, mut rx) =
-        mpsc::channel::<Result<(usize, Vec<u8>, OwnedSemaphorePermit), HlsDownloadError>>(
-            window_limit,
+        mpsc::channel::<Result<(usize, Vec<u8>, Option<OwnedSemaphorePermit>), HlsDownloadError>>(
+            window_limit + 16,
         );
     let failed_flag = Arc::new(AtomicBool::new(false));
 
     // Producer task: acquires bounded lookahead window slot first, then a shared network slot,
     // keeping peak memory flat even on 4 GB multi-track streams when a segment retries.
-    let urls: Vec<String> = playlist.segments.iter().map(|(_, u)| u.clone()).collect();
+    let urls: Arc<Vec<String>> = Arc::new(playlist.segments.iter().map(|(_, u)| u.clone()).collect());
     let referer_owned = referer.map(|s| s.to_string());
     let cancel_prod = Arc::clone(&cancel_flag);
     let failed_prod = Arc::clone(&failed_flag);
     let client_prod = client.clone();
+    let urls_prod = Arc::clone(&urls);
+    let tx_prod = tx.clone();
+    let ref_prod = referer_owned.clone();
 
     let producer = tokio::spawn(async move {
-        for (idx, seg_url) in urls.into_iter().enumerate() {
+        for (idx, seg_url) in urls_prod.iter().enumerate() {
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
                 break;
             }
@@ -714,9 +900,10 @@ where
                 break;
             }
 
-            let tx_c = tx.clone();
+            let tx_c = tx_prod.clone();
             let client_c = client_prod.clone();
-            let ref_c = referer_owned.clone();
+            let url_c = seg_url.clone();
+            let ref_c = ref_prod.clone();
             let cancel_c = Arc::clone(&cancel_prod);
             let failed_c = Arc::clone(&failed_prod);
 
@@ -727,7 +914,7 @@ where
                 }
                 let result = download_segment_with_retries(
                     &client_c,
-                    &seg_url,
+                    &url_c,
                     ref_c.as_deref(),
                     &cancel_c,
                 )
@@ -735,7 +922,7 @@ where
                 drop(_net_permit);
                 match result {
                     Ok(bytes) => {
-                        let _ = tx_c.send(Ok((idx, bytes, window_permit))).await;
+                        let _ = tx_c.send(Ok((idx, bytes, Some(window_permit)))).await;
                     }
                     Err(e) => {
                         failed_c.store(true, Ordering::Relaxed);
@@ -746,9 +933,13 @@ where
         }
     });
 
-    // Consumer loop: reorders arriving segments via BTreeMap and flushes sequentially to disk
-    let mut pending: BTreeMap<usize, (Vec<u8>, OwnedSemaphorePermit)> = BTreeMap::new();
+    // Consumer loop: reorders arriving segments via BTreeMap, rescues head-of-line
+    // stragglers via speculative fresh-socket hedging, and flushes sequentially to disk.
+    let mut pending: BTreeMap<usize, (Vec<u8>, Option<OwnedSemaphorePermit>)> = BTreeMap::new();
     let mut next_write_idx = 0usize;
+    let mut head_stuck_since = Instant::now();
+    let mut head_hedges_sent: u8 = 0;
+    let mut speed_meter = RollingSpeedMeter::new(started_at);
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(500))
         .unwrap_or_else(Instant::now);
@@ -761,22 +952,57 @@ where
             break;
         }
 
-        let Some(msg) = rx.recv().await else {
-            if next_write_idx < total_track_segs {
-                first_error = Some(HlsDownloadError::Failed(
-                    "Téléchargement interrompu avant la fin des segments HLS.".to_string(),
-                ));
+        // Check if the head-of-line segment is stalling the pipeline while newer segments
+        // race ahead; if so, fire a single fresh-socket hedged copy to break the stall.
+        if should_hedge_head(pending.len(), head_stuck_since.elapsed(), head_hedges_sent) {
+            if let Some(hedge_url) = urls.get(next_write_idx).cloned() {
+                head_hedges_sent += 1;
+                let idx_h = next_write_idx;
+                let tx_h = tx.clone();
+                let ref_h = referer_owned.clone();
+                let cancel_h = Arc::clone(&cancel_flag);
+                let failed_h = Arc::clone(&failed_flag);
+                tokio::spawn(async move {
+                    if cancel_h.load(Ordering::Relaxed) || failed_h.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(bytes) =
+                        download_segment_hedged_fresh(&hedge_url, ref_h.as_deref(), &cancel_h).await
+                    {
+                        let _ = tx_h.send(Ok((idx_h, bytes, None))).await;
+                    }
+                });
             }
-            break;
+        }
+
+        let recv_res = tokio::time::timeout(Duration::from_millis(350), rx.recv()).await;
+        let msg = match recv_res {
+            Ok(Some(m)) => m,
+            Ok(None) => {
+                if next_write_idx < total_track_segs {
+                    first_error = Some(HlsDownloadError::Failed(
+                        "Téléchargement interrompu avant la fin des segments HLS.".to_string(),
+                    ));
+                }
+                break;
+            }
+            Err(_) => continue,
         };
 
         match msg {
             Ok((idx, data, window_permit)) => {
+                // Ignore late duplicate from hedged/primary race without double-counting
+                if idx < next_write_idx || pending.contains_key(&idx) {
+                    drop(window_permit);
+                    continue;
+                }
+
                 let len = data.len() as u64;
                 let done_now = global_completed.fetch_add(1, Ordering::Relaxed) + 1;
                 let bytes_now = global_bytes.fetch_add(len, Ordering::Relaxed) + len;
 
                 pending.insert(idx, (data, window_permit));
+                let prev_write_idx = next_write_idx;
                 while let Some((buf, _w_permit)) = pending.remove(&next_write_idx) {
                     if let Err(e) = writer.write_all(&buf) {
                         failed_flag.store(true, Ordering::Relaxed);
@@ -790,6 +1016,10 @@ where
                 if first_error.is_some() {
                     break;
                 }
+                if next_write_idx != prev_write_idx {
+                    head_stuck_since = Instant::now();
+                    head_hedges_sent = 0;
+                }
 
                 // Emit smooth throttled progress (~5 updates/sec + final segment)
                 let now = Instant::now();
@@ -797,16 +1027,19 @@ where
                     || done_now == global_total
                 {
                     last_emit = now;
-                    let elapsed = started_at.elapsed().as_secs_f64().max(0.05);
-                    let speed_bps = bytes_now as f64 / elapsed;
+                    let speed_bps = speed_meter.record_and_speed(now, bytes_now);
                     let ratio = (done_now as f64 / global_total.max(1) as f64).clamp(0.0, 1.0);
                     let est_total = if done_now >= 2 {
                         Some(((bytes_now as f64 / done_now as f64) * global_total as f64).round() as u64)
                     } else {
                         None
                     };
-                    let eta_secs = if ratio > 0.01 && ratio < 1.0 {
-                        Some(((elapsed * (1.0 - ratio) / ratio).ceil()) as u64)
+                    let eta_secs = if let Some(total_b) = est_total.filter(|&t| t > bytes_now) {
+                        if speed_bps > 1024.0 {
+                            Some((((total_b - bytes_now) as f64 / speed_bps).ceil()) as u64)
+                        } else {
+                            None
+                        }
                     } else {
                         Some(0)
                     };
@@ -831,6 +1064,7 @@ where
     }
 
     drop(pending);
+    drop(tx);
     drop(rx);
     producer.abort();
 
@@ -1003,7 +1237,7 @@ where
     let mut child = cmd
         .spawn()
         .map_err(|e| HlsDownloadError::Failed(format!("Impossible de lancer FFmpeg : {e}")))?;
-    let mut stdin = child
+    let stdin = child
         .stdin
         .take()
         .ok_or_else(|| HlsDownloadError::Failed("Impossible d'ouvrir le pipe FFmpeg.".to_string()))?;
@@ -1017,23 +1251,47 @@ where
 
     let dl_start = Instant::now();
     let workers = concurrency.clamp(1, 24);
-    let window_limit = (workers * 2).clamp(8, 36);
+    // Generous lookahead window (~1.5–2 s at 70 MiB/s) so a brief straggler segment never
+    // starves the worker pool before head-of-line hedging rescues it.
+    let window_limit = (workers * 8).clamp(64, 144);
     let sem = Arc::new(Semaphore::new(workers));
     let window_sem = Arc::new(Semaphore::new(window_limit));
     let (tx, mut rx) =
-        mpsc::channel::<Result<(usize, Vec<u8>, OwnedSemaphorePermit), HlsDownloadError>>(
-            window_limit,
+        mpsc::channel::<Result<(usize, Vec<u8>, Option<OwnedSemaphorePermit>), HlsDownloadError>>(
+            window_limit + 16,
         );
     let failed_flag = Arc::new(AtomicBool::new(false));
 
-    let urls: Vec<String> = playlist.segments.iter().map(|(_, u)| u.clone()).collect();
+    // Decouple ordered FFmpeg `stdin` writes onto a dedicated async writer task so bursts of
+    // buffered segments or momentary disk flushes never stall progress reporting or hedging.
+    let (write_tx, mut write_rx) =
+        mpsc::channel::<(Vec<u8>, Option<OwnedSemaphorePermit>)>(24);
+    let failed_writer = Arc::clone(&failed_flag);
+    let writer_handle = tokio::spawn(async move {
+        let mut stdin = stdin;
+        while let Some((buf, _w_permit)) = write_rx.recv().await {
+            if let Err(e) = stdin.write_all(&buf).await {
+                failed_writer.store(true, Ordering::Relaxed);
+                return Err(HlsDownloadError::Failed(format!(
+                    "Écriture vers le pipe FFmpeg interrompue : {e}"
+                )));
+            }
+        }
+        let _ = stdin.shutdown().await;
+        Ok(())
+    });
+
+    let urls: Arc<Vec<String>> = Arc::new(playlist.segments.iter().map(|(_, u)| u.clone()).collect());
     let referer_owned = referer.map(|s| s.to_string());
     let cancel_prod = Arc::clone(&cancel_flag);
     let failed_prod = Arc::clone(&failed_flag);
     let client_prod = client.clone();
+    let urls_prod = Arc::clone(&urls);
+    let tx_prod = tx.clone();
+    let ref_prod = referer_owned.clone();
 
     let producer = tokio::spawn(async move {
-        for (idx, seg_url) in urls.into_iter().enumerate() {
+        for (idx, seg_url) in urls_prod.iter().enumerate() {
             if cancel_prod.load(Ordering::Relaxed) || failed_prod.load(Ordering::Relaxed) {
                 break;
             }
@@ -1054,9 +1312,10 @@ where
                 break;
             }
 
-            let tx_c = tx.clone();
+            let tx_c = tx_prod.clone();
             let client_c = client_prod.clone();
-            let ref_c = referer_owned.clone();
+            let url_c = seg_url.clone();
+            let ref_c = ref_prod.clone();
             let cancel_c = Arc::clone(&cancel_prod);
             let failed_c = Arc::clone(&failed_prod);
 
@@ -1067,7 +1326,7 @@ where
                 }
                 let result = download_segment_with_retries(
                     &client_c,
-                    &seg_url,
+                    &url_c,
                     ref_c.as_deref(),
                     &cancel_c,
                 )
@@ -1075,7 +1334,7 @@ where
                 drop(_permit);
                 match result {
                     Ok(bytes) => {
-                        let _ = tx_c.send(Ok((idx, bytes, window_permit))).await;
+                        let _ = tx_c.send(Ok((idx, bytes, Some(window_permit)))).await;
                     }
                     Err(e) => {
                         failed_c.store(true, Ordering::Relaxed);
@@ -1086,10 +1345,13 @@ where
         }
     });
 
-    let mut pending: BTreeMap<usize, (Vec<u8>, OwnedSemaphorePermit)> = BTreeMap::new();
+    let mut pending: BTreeMap<usize, (Vec<u8>, Option<OwnedSemaphorePermit>)> = BTreeMap::new();
     let mut next_write_idx = 0usize;
+    let mut head_stuck_since = Instant::now();
+    let mut head_hedges_sent: u8 = 0;
     let mut completed_count = 0usize;
     let mut downloaded_bytes = 0u64;
+    let mut speed_meter = RollingSpeedMeter::new(dl_start);
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(500))
         .unwrap_or_else(Instant::now);
@@ -1101,27 +1363,62 @@ where
             break;
         }
 
-        let Some(msg) = rx.recv().await else {
-            if next_write_idx < total_segs {
-                first_error = Some(HlsDownloadError::Failed(
-                    "Téléchargement interrompu avant la fin des segments HLS.".to_string(),
-                ));
+        // Speculative fresh-socket hedge when a single head-of-line segment stalls while
+        // newer segments keep arriving (breaks single-socket Cloudflare shaping / TCP stalls).
+        if should_hedge_head(pending.len(), head_stuck_since.elapsed(), head_hedges_sent) {
+            if let Some(hedge_url) = urls.get(next_write_idx).cloned() {
+                head_hedges_sent += 1;
+                let idx_h = next_write_idx;
+                let tx_h = tx.clone();
+                let ref_h = referer_owned.clone();
+                let cancel_h = Arc::clone(&cancel_flag);
+                let failed_h = Arc::clone(&failed_flag);
+                tokio::spawn(async move {
+                    if cancel_h.load(Ordering::Relaxed) || failed_h.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(bytes) =
+                        download_segment_hedged_fresh(&hedge_url, ref_h.as_deref(), &cancel_h).await
+                    {
+                        let _ = tx_h.send(Ok((idx_h, bytes, None))).await;
+                    }
+                });
             }
-            break;
+        }
+
+        let recv_res = tokio::time::timeout(Duration::from_millis(350), rx.recv()).await;
+        let msg = match recv_res {
+            Ok(Some(m)) => m,
+            Ok(None) => {
+                if next_write_idx < total_segs {
+                    first_error = Some(HlsDownloadError::Failed(
+                        "Téléchargement interrompu avant la fin des segments HLS.".to_string(),
+                    ));
+                }
+                break;
+            }
+            Err(_) => continue,
         };
 
         match msg {
             Ok((idx, data, window_permit)) => {
+                // Ignore late duplicate from hedged/primary race without double-counting
+                if idx < next_write_idx || pending.contains_key(&idx) {
+                    drop(window_permit);
+                    continue;
+                }
+
                 completed_count += 1;
                 downloaded_bytes += data.len() as u64;
                 pending.insert(idx, (data, window_permit));
 
-                while let Some((buf, _w_permit)) = pending.remove(&next_write_idx) {
-                    if let Err(e) = stdin.write_all(&buf).await {
+                let prev_write_idx = next_write_idx;
+                while let Some((buf, w_permit)) = pending.remove(&next_write_idx) {
+                    if write_tx.send((buf, w_permit)).await.is_err() {
                         failed_flag.store(true, Ordering::Relaxed);
-                        first_error = Some(HlsDownloadError::Failed(format!(
-                            "Écriture vers le pipe FFmpeg interrompue : {e}"
-                        )));
+                        first_error = Some(HlsDownloadError::Failed(
+                            "Écriture vers le pipe FFmpeg interrompue.".to_string(),
+                        ));
                         break;
                     }
                     next_write_idx += 1;
@@ -1129,14 +1426,17 @@ where
                 if first_error.is_some() {
                     break;
                 }
+                if next_write_idx != prev_write_idx {
+                    head_stuck_since = Instant::now();
+                    head_hedges_sent = 0;
+                }
 
                 let now = Instant::now();
                 if now.duration_since(last_emit) >= Duration::from_millis(200)
                     || completed_count == total_segs
                 {
                     last_emit = now;
-                    let elapsed = dl_start.elapsed().as_secs_f64().max(0.05);
-                    let speed_bps = downloaded_bytes as f64 / elapsed;
+                    let speed_bps = speed_meter.record_and_speed(now, downloaded_bytes);
                     let ratio = (completed_count as f64 / total_segs.max(1) as f64).clamp(0.0, 1.0);
                     let est_total = if completed_count >= 2 {
                         Some(
@@ -1147,8 +1447,13 @@ where
                     } else {
                         None
                     };
-                    let eta_secs = if ratio > 0.01 && ratio < 1.0 {
-                        Some(((elapsed * (1.0 - ratio) / ratio).ceil()) as u64)
+                    let eta_secs = if let Some(total_b) = est_total.filter(|&t| t > downloaded_bytes)
+                    {
+                        if speed_bps > 1024.0 {
+                            Some((((total_b - downloaded_bytes) as f64 / speed_bps).ceil()) as u64)
+                        } else {
+                            None
+                        }
                     } else {
                         Some(0)
                     };
@@ -1172,14 +1477,34 @@ where
         }
     }
 
+    drop(pending);
+    drop(tx);
     drop(rx);
     producer.abort();
+    // Signal EOF to the dedicated FFmpeg stdin writer
+    drop(write_tx);
 
     if let Some(err) = first_error {
-        drop(stdin);
+        writer_handle.abort();
         let _ = child.kill().await;
         let _ = std::fs::remove_file(out_path);
         return Err(err);
+    }
+
+    match writer_handle.await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = std::fs::remove_file(out_path);
+            return Err(e);
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = std::fs::remove_file(out_path);
+            return Err(HlsDownloadError::Failed(
+                "Tâche d'écriture FFmpeg interrompue.".to_string(),
+            ));
+        }
     }
 
     let download_elapsed = dl_start.elapsed();
@@ -1195,10 +1520,6 @@ where
         eta_secs: Some(0),
         stage: "remuxing",
     });
-
-    // Close EOF on FFmpeg stdin so it immediately flushes the container trailer (moov atom)
-    let _ = stdin.shutdown().await;
-    drop(stdin);
 
     let status = child
         .wait()
@@ -1548,7 +1869,7 @@ where
     // track completes, 100% of connection slots automatically dedicate themselves to video.
     let workers = concurrency.clamp(1, 24);
     let shared_sem = Arc::new(Semaphore::new(workers));
-    let max_buffered = (workers * 2).clamp(12, 32);
+    let max_buffered = (workers * 8).clamp(64, 144);
 
     match (&video_pl_opt, &video_temp, &audio_pl_opt, &audio_temp) {
         (Some(v_pl), Some(v_path), Some(a_pl), Some(a_path)) => {
@@ -1938,5 +2259,38 @@ seg1.ts
 
         let enc = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:5,\n0.ts\n";
         assert!(parse_media_playlist(enc, base, true).is_encrypted);
+    }
+
+    #[test]
+    fn rolling_speed_meter_tracks_recent_window() {
+        let t0 = Instant::now();
+        let mut meter = RollingSpeedMeter::new(t0);
+        // Simulate 60 MiB/s burst for 1s, then 20 MiB/s steady over 4s
+        let _ = meter.record_and_speed(t0 + Duration::from_secs(1), 60_000_000);
+        let _ = meter.record_and_speed(t0 + Duration::from_secs(2), 80_000_000);
+        let _ = meter.record_and_speed(t0 + Duration::from_secs(4), 120_000_000);
+        let recent = meter.record_and_speed(t0 + Duration::from_secs(5), 140_000_000);
+        assert!(
+            (recent - 20_000_000.0).abs() < 1_000_000.0,
+            "expected ~20 MB/s rolling speed, got {recent}"
+        );
+    }
+
+    #[test]
+    fn head_of_line_hedging_triggers_only_on_real_stragglers() {
+        // Normal fast operation: no pending backlog or short elapsed -> never hedges
+        assert!(!should_hedge_head(0, Duration::from_secs(10), 0));
+        assert!(!should_hedge_head(12, Duration::from_millis(900), 0));
+        assert!(!should_hedge_head(3, Duration::from_millis(2500), 0));
+
+        // Straggler while >= 8 newer segments raced ahead -> hedges at 1.4 s
+        assert!(should_hedge_head(8, Duration::from_millis(1400), 0));
+        // Even with 1 pending segment, a 3 s head stall triggers a fresh-socket hedge
+        assert!(should_hedge_head(1, Duration::from_secs(3), 0));
+        // Second hedge only if still severely stuck after 5 s with >= 12 pending
+        assert!(!should_hedge_head(12, Duration::from_secs(4), 1));
+        assert!(should_hedge_head(12, Duration::from_secs(5), 1));
+        // Cap at 2 hedges per segment
+        assert!(!should_hedge_head(64, Duration::from_secs(30), 2));
     }
 }

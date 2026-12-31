@@ -1253,6 +1253,7 @@
     min-inline-size: 0;
     font-size: 11px;
     font-weight: 600;
+    line-height: 1.35;
     color: var(--kino-text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -2246,7 +2247,11 @@
   }
 
   .playlist-row.is-error {
-    background-color: rgb(255 122 122 / 0.075);
+    background-color: rgb(255 112 112 / 0.065);
+  }
+
+  .playlist-row.is-cancelled {
+    opacity: 0.72;
   }
 
   .playlist-row-code {
@@ -2271,7 +2276,11 @@
   }
 
   .playlist-row.is-error .playlist-row-code {
-    color: #ff9a9a;
+    color: rgb(255 162 162 / 0.95);
+  }
+
+  .playlist-row.is-cancelled .playlist-row-code {
+    color: rgb(255 255 255 / 0.42);
   }
 
   .playlist-row-center {
@@ -2322,13 +2331,58 @@
     margin-inline-end: 2px;
   }
 
+  .playlist-row-cancelled {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px 2px 7px;
+    border-radius: var(--radius-pill);
+    background-color: rgb(255 255 255 / 0.055);
+    border: 1px solid rgb(255 255 255 / 0.075);
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: rgb(255 255 255 / 0.56);
+    white-space: nowrap;
+    animation: kino-status-in 0.32s var(--ease-smooth) both;
+  }
+
+  .playlist-row-cancelled-dot {
+    inline-size: 5px;
+    block-size: 5px;
+    border-radius: 50%;
+    background-color: rgb(255 255 255 / 0.42);
+    flex-shrink: 0;
+  }
+
   .playlist-row-error {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
     font-family: var(--font-ui);
     font-size: 11.5px;
-    color: rgb(255 154 154 / 0.92);
+    font-weight: 500;
+    color: rgb(255 168 168 / 0.92);
+    animation: kino-status-in 0.32s var(--ease-smooth) both;
+  }
+
+  .playlist-row-error-dot {
+    inline-size: 5px;
+    block-size: 5px;
+    border-radius: 50%;
+    background-color: #ff7e7e;
+    box-shadow: 0 0 8px rgb(255 110 110 / 0.55);
+    flex-shrink: 0;
+  }
+
+  .playlist-row-error-text {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-inline-size: 0;
   }
 
   .playlist-row-actions {
@@ -2589,25 +2643,55 @@
     transform: scale(1);
   }
 
-  /* Top-Right Glassmorphic Error Toasts (for non-link system/file errors) */
+  /* Visually hidden utility for screen-reader live regions */
+  .sr-only {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Top-Right Cinema-Glass Notification Banners (Modern Web Guidance `popover="manual"`) */
   .kino-toast-stack {
     position: fixed;
-    inset-block-start: 24px;
-    inset-inline-end: 24px;
+    inset-block-start: 22px;
+    inset-inline-end: 22px;
+    inset-inline-start: auto;
+    inset-block-end: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
     z-index: 60;
-    display: flex;
+    display: none;
     flex-direction: column;
     gap: 10px;
-    inline-size: min(352px, calc(100vw - 48px));
+    inline-size: min(348px, calc(100vw - 44px));
     pointer-events: none;
+  }
+
+  .kino-toast-stack:where(:popover-open, .\:popover-open) {
+    display: flex;
+  }
+
+  @supports not selector(:popover-open) {
+    .kino-toast-stack {
+      display: flex;
+    }
   }
 
   .kino-toast-slot {
     display: grid;
     grid-template-rows: 1fr;
     transition:
-      grid-template-rows 0.42s var(--ease-smooth),
-      margin-block 0.42s var(--ease-smooth);
+      grid-template-rows 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-block 0.38s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .kino-toast-slot.is-closing {
@@ -2615,63 +2699,65 @@
   }
 
   .kino-toast-slot-inner {
-    overflow: hidden;
+    overflow: visible;
     min-block-size: 0;
-    border-radius: 18px;
-    box-shadow: 0 18px 46px rgb(0 0 0 / 0.56);
-    transition: box-shadow 0.34s var(--ease-smooth);
   }
 
   .kino-toast-slot.is-closing .kino-toast-slot-inner {
-    box-shadow: none;
+    overflow: hidden;
   }
 
   .kino-toast {
     position: relative;
     overflow: clip;
-    clip-path: inset(0 round 18px);
+    clip-path: inset(0 round 16px);
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 12px 14px 13px;
-    border-radius: 18px;
-    background-color: rgb(20 20 22 / 0.74);
-    background-image: radial-gradient(circle at 0% 0%,
-        rgb(255 106 106 / 0.14),
-        transparent 56%);
+    gap: 13px;
+    padding: 13px 12px 15px 14px;
+    border-radius: 16px;
+    background:
+      radial-gradient(ellipse 70% 120% at 0% 50%, rgb(255 118 118 / 0.1) 0%, transparent 62%),
+      linear-gradient(135deg, rgb(26 24 25 / 0.86) 0%, rgb(17 17 19 / 0.84) 100%);
     background-clip: padding-box;
-    backdrop-filter: blur(26px) saturate(165%);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
-    border: 1px solid rgb(255 122 122 / 0.15);
+    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    border: 1px solid rgb(255 255 255 / 0.095);
+    box-shadow:
+      0 20px 48px -14px rgb(0 0 0 / 0.72),
+      inset 0 1px 0 rgb(255 255 255 / 0.075);
     pointer-events: auto;
-    animation: kino-toast-in 0.52s var(--ease-smooth) both;
+    will-change: transform, opacity;
+    animation: kino-toast-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) both;
     transition:
-      opacity 0.36s var(--ease-smooth),
-      transform 0.4s var(--ease-smooth),
-      border-color var(--dur-fast) var(--ease-smooth);
+      opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color var(--dur-fast) var(--ease-smooth),
+      box-shadow var(--dur-fast) var(--ease-smooth);
   }
 
   .kino-toast:hover {
-    border-color: rgb(255 130 130 / 0.24);
+    border-color: rgb(255 255 255 / 0.16);
+    transform: translate3d(-2px, 0, 0);
+    box-shadow:
+      0 24px 54px -14px rgb(0 0 0 / 0.78),
+      inset 0 1px 0 rgb(255 255 255 / 0.1);
   }
 
   .kino-toast.is-closing {
     opacity: 0;
-    transform: translate3d(20px, -4px, 0) scale(0.96);
+    transform: translate3d(30px, 0, 0) scale(0.95);
     pointer-events: none;
   }
 
-  .kino-toast-icon {
-    inline-size: 32px;
-    block-size: 32px;
-    box-sizing: border-box;
-    border-radius: 11px;
+  /* Sleek luminous vertical accent bar instead of a heavy boxed icon */
+  .kino-toast-accent {
+    inline-size: 3px;
+    block-size: 26px;
+    border-radius: 999px;
     flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    background-color: rgb(255 110 110 / 0.11);
-    border: 1px solid rgb(255 122 122 / 0.2);
-    color: #ff8e8e;
+    background: linear-gradient(180deg, #ffa0a0 0%, #ff6c6c 100%);
+    box-shadow: 0 0 14px rgb(255 112 112 / 0.5);
   }
 
   .kino-toast-content {
@@ -2686,19 +2772,21 @@
     font-family: var(--font-ui);
     font-size: 12.5px;
     font-weight: 600;
-    color: #ffffff;
-    line-height: 16px;
+    letter-spacing: 0.005em;
+    color: rgb(255 255 255 / 0.96);
+    line-height: 1.3;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .kino-toast-message {
+    margin: 0;
     font-family: var(--font-ui);
     font-size: 11.5px;
-    font-weight: 500;
-    color: rgb(255 255 255 / 0.62);
-    line-height: 16px;
+    font-weight: 400;
+    color: rgb(255 255 255 / 0.6);
+    line-height: 1.42;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -2707,54 +2795,60 @@
   }
 
   .kino-toast-close {
-    inline-size: 26px;
-    block-size: 26px;
+    inline-size: 24px;
+    block-size: 24px;
     padding: 0;
     box-sizing: border-box;
-    border-radius: 9px;
-    border: 1px solid transparent;
+    border-radius: 8px;
+    border: 0;
     background-color: transparent;
     display: grid;
     place-items: center;
-    color: rgb(255 255 255 / 0.45);
+    color: rgb(255 255 255 / 0.36);
     flex-shrink: 0;
     align-self: flex-start;
+    cursor: pointer;
     transition:
       background-color var(--dur-fast) var(--ease-smooth),
-      border-color var(--dur-fast) var(--ease-smooth),
       color var(--dur-fast) var(--ease-smooth),
       transform var(--dur-fast) var(--ease-smooth);
   }
 
+  .kino-toast:hover .kino-toast-close,
+  .kino-toast:focus-within .kino-toast-close {
+    color: rgb(255 255 255 / 0.64);
+  }
+
   .kino-toast-close:hover {
-    background-color: rgb(255 255 255 / 0.09);
-    border-color: rgb(255 255 255 / 0.14);
+    background-color: rgb(255 255 255 / 0.1);
     color: #ffffff;
   }
 
   .kino-toast-close:active {
-    transform: scale(0.92);
+    transform: scale(0.9);
   }
 
   .kino-toast-timer {
     position: absolute;
-    inset-inline: 0;
+    inset-inline: 14px;
     inset-block-end: 0;
-    block-size: 2px;
+    block-size: 1.5px;
+    border-radius: 999px;
     transform-origin: left center;
-    background: linear-gradient(90deg, rgb(255 122 122 / 0.72), rgb(255 206 137 / 0.55));
+    background: linear-gradient(90deg, rgb(255 138 138 / 0.52), rgb(255 255 255 / 0.18));
     animation: kino-toast-countdown linear forwards;
     pointer-events: none;
   }
 
-  .kino-toast:hover .kino-toast-timer {
+  .kino-toast:hover .kino-toast-timer,
+  .kino-toast:focus-within .kino-toast-timer {
     animation-play-state: paused;
   }
 
   @keyframes kino-toast-in {
     from {
       opacity: 0;
-      transform: translate3d(22px, -8px, 0) scale(0.96);
+      transform: translate3d(28px, -10px, 0) scale(0.94);
     }
 
     to {
@@ -2770,6 +2864,18 @@
 
     to {
       transform: scaleX(0);
+    }
+  }
+
+  @keyframes kino-status-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 3px, 0);
+    }
+
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
     }
   }
 
@@ -3488,7 +3594,7 @@
     flex: 0 0 auto;
     inline-size: 100%;
     min-inline-size: 0;
-    block-size: 18px;
+    min-block-size: 20px;
     overflow: hidden;
   }
 
@@ -3499,7 +3605,7 @@
     font-family: var(--font-ui);
     font-size: 12px;
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.35;
     color: var(--kino-text-muted);
     white-space: nowrap;
     flex-shrink: 0;
@@ -3517,7 +3623,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-inline-size: 0;
-    text-box: trim-both cap alphabetic;
+    line-height: 1.35;
+    padding-block: 1px;
   }
 
   .download-meta-actions {
@@ -3801,20 +3908,61 @@
     cursor: default;
   }
 
-  .download-error-row {
+  .download-card.is-cancelled {
+    --card-border-color: rgb(255 255 255 / 0.075);
+  }
+
+  .download-card.is-cancelled .download-thumb-box {
+    filter: saturate(0.65);
+    opacity: 0.82;
+  }
+
+  .download-status-row {
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 12px;
-    block-size: 18px;
+    gap: 8px;
+    min-block-size: 20px;
     overflow: hidden;
+    animation: kino-status-in 0.34s var(--ease-smooth) both;
+  }
+
+  .download-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px 2px 8px;
+    border-radius: var(--radius-pill);
+    background-color: rgb(255 255 255 / 0.065);
+    border: 1px solid rgb(255 255 255 / 0.09);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.015em;
+    color: rgb(255 255 255 / 0.64);
+    white-space: nowrap;
+  }
+
+  .download-status-dot {
+    inline-size: 5px;
+    block-size: 5px;
+    border-radius: 50%;
+    background-color: rgb(255 255 255 / 0.44);
+    flex-shrink: 0;
+  }
+
+  .download-status-dot.is-error {
+    inline-size: 6px;
+    block-size: 6px;
+    background-color: #ff7c7c;
+    box-shadow: 0 0 10px rgb(255 110 110 / 0.55);
   }
 
   .download-error-msg {
+    font-family: var(--font-ui);
     font-size: 12px;
     font-weight: 500;
-    color: var(--kino-danger);
+    color: rgb(255 170 170 / 0.92);
     flex: 1;
     min-inline-size: 0;
     overflow: hidden;
@@ -5248,6 +5396,9 @@
     }
 
     .kino-toast,
+    .download-status-row,
+    .playlist-row-cancelled,
+    .playlist-row-error,
     .panel-saved-pill,
     .setup-backdrop,
     .setup-card,
@@ -5256,6 +5407,11 @@
     .kino-nav-item:hover .kino-nav-icon-history,
     .update-banner {
       animation: none;
+    }
+
+    .kino-toast:hover,
+    .kino-toast.is-closing {
+      transform: none;
     }
 
     .kino-nav-item:hover .kino-nav-icon-home,

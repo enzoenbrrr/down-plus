@@ -108,7 +108,7 @@ impl DownloadManager {
                 "queued" | "fetching_info" | "downloading" | "encoding"
             ) {
                 item.status = "cancelled".to_string();
-                item.stage_label = Some("Interrompu lors de la fermeture (nettoyé)".to_string());
+                item.stage_label = Some("Interrompu".to_string());
                 item.speed = None;
                 item.eta = None;
                 changed = true;
@@ -269,7 +269,7 @@ impl DownloadManager {
                     "queued" | "fetching_info" | "downloading" | "encoding"
                 ) {
                     item.status = "cancelled".to_string();
-                    item.stage_label = Some("Annulé (fichiers temporaires nettoyés)".to_string());
+                    item.stage_label = Some("Annulé".to_string());
                     item.speed = None;
                     item.eta = None;
                     let clone = item.clone();

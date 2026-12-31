@@ -237,7 +237,9 @@ export const DownloadCard = memo(function DownloadCard({
 
   const active = isActiveStatus(item.status);
   const isCompleted = item.status === "completed";
-  const isErrorOrCancelled = item.status === "error" || item.status === "cancelled";
+  const isCancelled = item.status === "cancelled";
+  const isError = item.status === "error";
+  const isErrorOrCancelled = isError || isCancelled;
   const canOpenFile = isCompleted && Boolean(item.outputPath);
 
   function handleContextMenu(e: ReactMouseEvent<HTMLElement>) {
@@ -390,7 +392,7 @@ export const DownloadCard = memo(function DownloadCard({
     <>
       <article
         ref={cardRef}
-        className={`download-card ${thumbVariant === "is-portrait" ? "is-portrait" : ""} ${item.status === "error" ? "is-error" : ""} ${menuOpen ? "is-menu-open" : ""}`}
+        className={`download-card ${thumbVariant === "is-portrait" ? "is-portrait" : ""} ${isError ? "is-error" : ""} ${isCancelled ? "is-cancelled" : ""} ${menuOpen ? "is-menu-open" : ""}`}
         style={cardStyle}
         onContextMenu={handleContextMenu}
       >
@@ -564,9 +566,22 @@ export const DownloadCard = memo(function DownloadCard({
             </div>
           )}
 
-          {isErrorOrCancelled && (
-            <div className="download-error-row">
-              <span className="download-error-msg" title={item.error || stageLabel || undefined}>
+          {isCancelled && (
+            <div className="download-status-row is-cancelled">
+              <span className="download-status-pill is-cancelled">
+                <span className="download-status-dot" aria-hidden="true" />
+                <span>{stageLabel || t.card.cancelledFallback}</span>
+              </span>
+            </div>
+          )}
+
+          {isError && (
+            <div className="download-status-row is-error">
+              <span className="download-status-dot is-error" aria-hidden="true" />
+              <span
+                className="download-error-msg"
+                title={item.error || stageLabel || undefined}
+              >
                 {item.error || stageLabel || t.card.cancelledFallback}
               </span>
             </div>

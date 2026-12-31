@@ -213,7 +213,9 @@ export const PlaylistCard = memo(function PlaylistCard({
             const isQueued = item.status === "queued";
             const isRunning = isActiveStatus(item.status) && !isQueued;
             const isDone = item.status === "completed";
-            const isErrOrCancel = item.status === "error" || item.status === "cancelled";
+            const isCancelled = item.status === "cancelled";
+            const isError = item.status === "error";
+            const isErrOrCancel = isError || isCancelled;
             const epTag = formatEpisodeTag(item);
             const stageLabel = localizeStageLabel(item.stageLabel, lang);
             const sizeLabel = formatFileSize(item.fileSize, lang);
@@ -262,12 +264,22 @@ export const PlaylistCard = memo(function PlaylistCard({
                     <span className="playlist-row-muted">{sizeLabel}</span>
                   )}
 
-                  {isErrOrCancel && (
+                  {isCancelled && (
+                    <span className="playlist-row-cancelled">
+                      <span className="playlist-row-cancelled-dot" aria-hidden="true" />
+                      <span>{stageLabel || t.card.cancelledFallback}</span>
+                    </span>
+                  )}
+
+                  {isError && (
                     <span
                       className="playlist-row-error"
                       title={item.error || stageLabel || undefined}
                     >
-                      {item.error || stageLabel || t.card.cancelledFallback}
+                      <span className="playlist-row-error-dot" aria-hidden="true" />
+                      <span className="playlist-row-error-text">
+                        {item.error || stageLabel || t.card.cancelledFallback}
+                      </span>
                     </span>
                   )}
                 </div>

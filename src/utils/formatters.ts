@@ -98,6 +98,19 @@ export function localizeStageLabel(
   lang: AppLanguage = "fr"
 ): string | null {
   if (!raw) return null;
+
+  // Normalize verbose legacy cancellation strings saved in history across all languages
+  if (raw === "Annulé (fichiers temporaires nettoyés)" || raw === "Annulé") {
+    return lang === "en" ? "Cancelled" : lang === "ru" ? "Отменено" : "Annulé";
+  }
+  if (
+    raw === "Interrompu lors de la fermeture (nettoyé)" ||
+    raw === "Interrompu lors de la fermeture" ||
+    raw === "Interrompu"
+  ) {
+    return lang === "en" ? "Interrupted" : lang === "ru" ? "Прервано" : "Interrompu";
+  }
+
   if (lang === "fr") return raw;
 
   const exact: Record<string, { en: string; ru: string }> = {
@@ -126,6 +139,10 @@ export function localizeStageLabel(
     "Résolution du lecteur Coflix...": {
       en: "Resolving Coflix server...",
       ru: "Поиск потока Coflix...",
+    },
+    "Renouvellement du flux Coflix...": {
+      en: "Refreshing Coflix stream...",
+      ru: "Обновление потока Coflix...",
     },
     "Extraction du flux Sharecloudy...": {
       en: "Extracting Sharecloudy stream...",
@@ -156,19 +173,6 @@ export function localizeStageLabel(
     "Erreur 403 détectée — purge du cache et nouvel essai...": {
       en: "403 detected — clearing cache and retrying...",
       ru: "Ошибка 403 — очистка кэша и повтор...",
-    },
-    "Annulé": { en: "Cancelled", ru: "Отменено" },
-    "Annulé (fichiers temporaires nettoyés)": {
-      en: "Cancelled (temporary files cleaned)",
-      ru: "Отменено (временные файлы удалены)",
-    },
-    "Interrompu lors de la fermeture": {
-      en: "Interrupted on app close",
-      ru: "Прервано при закрытии",
-    },
-    "Interrompu lors de la fermeture (nettoyé)": {
-      en: "Interrupted on app close (cleaned)",
-      ru: "Прервано при закрытии (очищено)",
     },
   };
 
