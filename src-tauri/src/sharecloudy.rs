@@ -191,6 +191,7 @@ pub async fn extract_sharecloudy_media(
             custom_filename: None,
             episodes: Vec::new(),
             coflix: None,
+            playlist: None,
         });
     }
 
@@ -429,6 +430,7 @@ pub async fn extract_sharecloudy_media(
             custom_filename: Some(title),
             episodes,
             coflix: None,
+            playlist: None,
         });
     }
 
@@ -520,6 +522,7 @@ pub async fn extract_sharecloudy_media(
         custom_filename: Some(title),
         episodes: Vec::new(),
         coflix: None,
+        playlist: None,
     })
 }
 

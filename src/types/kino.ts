@@ -188,6 +188,23 @@ export interface CoflixEpisodeServersEvent {
   error?: string | null;
 }
 
+export interface PlaylistVideoItem {
+  id: string;
+  index: number;
+  title: string;
+  url: string;
+  thumbnail?: string | null;
+  durationSecs?: number | null;
+  uploader?: string | null;
+}
+
+export interface PlaylistMediaData {
+  playlistId: string;
+  totalCount: number;
+  initialVideoId?: string | null;
+  items: PlaylistVideoItem[];
+}
+
 export interface ProbedMedia {
   url: string;
   title: string;
@@ -205,6 +222,7 @@ export interface ProbedMedia {
   customFilename?: string | null;
   episodes?: ProbedEpisode[];
   coflix?: CoflixMediaData | null;
+  playlist?: PlaylistMediaData | null;
 }
 
 export interface ProbePartial {

@@ -184,6 +184,32 @@ pub struct CoflixEpisodeServersEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlaylistVideoItem {
+    pub id: String,
+    pub index: u32,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub uploader: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistMediaData {
+    pub playlist_id: String,
+    pub total_count: usize,
+    #[serde(default)]
+    pub initial_video_id: Option<String>,
+    #[serde(default)]
+    pub items: Vec<PlaylistVideoItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProbedMedia {
     pub url: String,
     pub title: String,
@@ -212,6 +238,8 @@ pub struct ProbedMedia {
     pub episodes: Vec<ProbedEpisode>,
     #[serde(default)]
     pub coflix: Option<CoflixMediaData>,
+    #[serde(default)]
+    pub playlist: Option<PlaylistMediaData>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -111,8 +111,6 @@ interface CoflixPanelProps {
   activeSeason: number;
   onChangeSeason: (season: number) => void;
   selectedEpisodeKeys: Set<string>;
-  queuedEpisodeKeys: Set<string>;
-  submittingEpisodeKey: string | null;
   episodeServerOverrides: Record<string, CoflixServer>;
   preferredLang: string | null;
   preferredHost: string | null;
@@ -124,7 +122,6 @@ interface CoflixPanelProps {
   onSelectEpisodeServer: (season: number, episode: number, server: CoflixServer) => void;
   onRequestEpisodeServers: (ep: CoflixEpisode) => Promise<void>;
   onApplyPreset: (lang: string | null, host: string | null) => void;
-  onQuickDownloadEpisode: (ep: CoflixEpisode) => Promise<void>;
 }
 
 export const CoflixPanel = memo(function CoflixPanel({
@@ -136,8 +133,6 @@ export const CoflixPanel = memo(function CoflixPanel({
   activeSeason,
   onChangeSeason,
   selectedEpisodeKeys,
-  queuedEpisodeKeys,
-  submittingEpisodeKey,
   episodeServerOverrides,
   preferredLang,
   preferredHost,
@@ -149,7 +144,6 @@ export const CoflixPanel = memo(function CoflixPanel({
   onSelectEpisodeServer,
   onRequestEpisodeServers,
   onApplyPreset,
-  onQuickDownloadEpisode,
 }: CoflixPanelProps) {
   const { t } = useI18n();
   const uid = useId().replace(/:/g, "");
@@ -691,38 +685,31 @@ export const CoflixPanel = memo(function CoflixPanel({
             const epKey = makeCoflixEpisodeKey(ep.season, ep.number);
             const epCode = formatSeasonEpisodeCode(ep.season, ep.number);
             const isSelected = selectedEpisodeKeys.has(epKey);
-            const isQueued = queuedEpisodeKeys.has(epKey);
-            const isEpSubmitting = submittingEpisodeKey === epKey;
             const isLoadingSrv = !ep.serversLoaded || resolvingEpisodeKey === epKey;
             const activeServer =
               episodeServerOverrides[epKey] ??
               pickDefaultCoflixServer(ep.servers, preferredLang, preferredHost);
             const hasOverride = Boolean(episodeServerOverrides[epKey]);
             const serverCount = ep.servers.length;
+            const cbId = `coflix-ep-${uid}-${epKey}`;
 
             return (
               <li
                 key={epKey}
-                className={`kino-episode-row kino-coflix-ep-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
+                className={`kino-episode-row kino-coflix-ep-row ${isSelected ? "is-selected" : ""}`}
               >
-                <button
-                  type="button"
-                  className="kino-episode-select-btn"
-                  tabIndex={showPreview ? 0 : -1}
-                  disabled={isDisabled}
-                  aria-pressed={isSelected}
-                  aria-label={epCode}
-                  onClick={() => onToggleEpisode(ep.season, ep.number)}
-                >
-                  <span
-                    className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
-                    aria-hidden="true"
-                  >
-                    {isSelected && <UiIcon name="check" size={10} />}
-                  </span>
-
+                <label htmlFor={cbId} className="kino-episode-select-label">
+                  <input
+                    id={cbId}
+                    type="checkbox"
+                    className="kino-select-checkbox"
+                    checked={isSelected}
+                    disabled={isDisabled}
+                    tabIndex={showPreview ? 0 : -1}
+                    onChange={() => onToggleEpisode(ep.season, ep.number)}
+                  />
                   <span className="kino-episode-badge kino-coflix-ep-code">{epCode}</span>
-                </button>
+                </label>
 
                 <div className="kino-coflix-ep-actions">
                   <button
@@ -766,25 +753,6 @@ export const CoflixPanel = memo(function CoflixPanel({
                       </span>
                     )}
                   </button>
-
-                  {isQueued ? (
-                    <span className="kino-episode-queued-pill">
-                      <UiIcon name="check" size={10} />
-                      <span>{t.input.episodeQueuedLabel}</span>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="kino-episode-dl-btn"
-                      tabIndex={showPreview ? 0 : -1}
-                      disabled={isDisabled || isEpSubmitting}
-                      onClick={() => onQuickDownloadEpisode(ep).catch(() => {})}
-                      title={t.input.downloadEpisodeTitle(epCode)}
-                      aria-label={t.input.downloadEpisodeTitle(epCode)}
-                    >
-                      <UiIcon name="download" size={12} />
-                    </button>
-                  )}
                 </div>
               </li>
             );

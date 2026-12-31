@@ -28,6 +28,89 @@ export interface ReleaseNoteEntry {
  */
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: "27.0.0-beta.2",
+    content: {
+      fr: {
+        headline: "Nouveautés",
+        date: "31 décembre 2026",
+        ctaLabel: "Découvrir",
+        closeAria: "Fermer les nouveautés",
+        highlights: [
+          {
+            icon: "list-check",
+            title: "Playlists & Mix YouTube",
+            description:
+              "Collez une playlist ou un Mix YouTube pour choisir les vidéos à télécharger en bloc ou à la carte.",
+          },
+          {
+            icon: "play-alt",
+            title: "Sélections épurées",
+            description:
+              "Listes allégées sans bordures ni boutons superflus sur YouTube, Coflix et Sharecloudy.",
+          },
+          {
+            icon: "film",
+            title: "File groupée claire",
+            description:
+              "Les vidéos sélectionnées se téléchargent automatiquement une par une dans une carte dédiée.",
+          },
+        ],
+      },
+      en: {
+        headline: "What’s new",
+        date: "December 31, 2026",
+        ctaLabel: "Explore",
+        closeAria: "Close release notes",
+        highlights: [
+          {
+            icon: "list-check",
+            title: "YouTube Playlists & Mixes",
+            description:
+              "Paste any YouTube playlist or Mix link to download every video or pick just the ones you want.",
+          },
+          {
+            icon: "play-alt",
+            title: "Cleaner selection lists",
+            description:
+              "Borderless, distraction-free checklists across YouTube, Coflix, and Sharecloudy.",
+          },
+          {
+            icon: "film",
+            title: "Grouped sequential queue",
+            description:
+              "Selected videos download one by one inside a clean grouped playlist card.",
+          },
+        ],
+      },
+      ru: {
+        headline: "Что нового",
+        date: "31 декабря 2026",
+        ctaLabel: "Начать",
+        closeAria: "Закрыть список изменений",
+        highlights: [
+          {
+            icon: "list-check",
+            title: "Плейлисты и миксы YouTube",
+            description:
+              "Вставьте ссылку на плейлист или микс YouTube, чтобы скачать всё целиком или выбрать нужные видео.",
+          },
+          {
+            icon: "play-alt",
+            title: "Чистый выбор элементов",
+            description:
+              "Упрощённые списки без лишних рамок и кнопок для YouTube, Coflix и Sharecloudy.",
+          },
+          {
+            icon: "film",
+            title: "Удобная очередь",
+            description:
+              "Выбранные видео автоматически скачиваются по очереди в одной общей карточке.",
+          },
+        ],
+      },
+    },
+  },
+  {
     version: "27.0.0-beta",
     content: {
       fr: {

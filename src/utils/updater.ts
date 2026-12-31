@@ -18,7 +18,7 @@ export interface AvailableAppUpdate {
   install: (onProgress: (progress: AppUpdateProgress) => void) => Promise<void>;
 }
 
-export const APP_VERSION = "27.0.0-beta";
+export const APP_VERSION = "27.0.0-beta.2";
 
 export async function getCurrentAppVersion(): Promise<string> {
   if (!isTauriRuntime()) return APP_VERSION;

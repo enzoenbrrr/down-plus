@@ -1302,6 +1302,7 @@ pub async fn extract_coflix_media(
             custom_filename: Some(work.title),
             episodes: Vec::new(),
             coflix: Some(coflix_data),
+            playlist: None,
         });
     }
 
@@ -1436,6 +1437,7 @@ pub async fn extract_coflix_media(
         custom_filename: Some(work.title),
         episodes: Vec::new(),
         coflix: Some(coflix_data),
+        playlist: None,
     })
 }
 

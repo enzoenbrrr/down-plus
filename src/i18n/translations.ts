@@ -83,6 +83,20 @@ export interface Translations {
     playlistHideQueue: string;
     playlistWaitingLabel: string;
     playlistConcurrencyHint: string;
+    ytPlaylistVideosCount: (count: number) => string;
+    ytPlaylistSelectedCount: (selected: number, total: number) => string;
+    ytPlaylistSelectAll: string;
+    ytPlaylistSelectFiltered: string;
+    ytPlaylistCurrentOnly: string;
+    ytPlaylistCurrentBadge: string;
+    ytPlaylistSearchPlaceholder: string;
+    ytPlaylistSearchAria: string;
+    ytPlaylistClearSearchAria: string;
+    ytPlaylistNoMatches: string;
+    ytPlaylistListAria: string;
+    ytPlaylistDownloadSelected: (count: number) => string;
+    ytPlaylistDownloadOneTitle: (title: string) => string;
+    ytPlaylistCappedHint: (loaded: number, total: number) => string;
     retryLinkTitle: string;
     retry: string;
     clearErrorAria: string;
@@ -297,7 +311,7 @@ const FR: Translations = {
     updateAvailableTooltip: "Mise à jour disponible pour DOWN+, yt-dlp ou FFmpeg",
     openGithub: "Ouvrir le dépôt GitHub DOWN+",
     openReleaseNotes: "Voir les nouveautés de cette version",
-    devVersion: "v27.0.0-beta",
+    devVersion: "v27.0.0-beta.2",
   },
   home: {
     ariaHome: "Accueil DOWN+",
@@ -390,6 +404,21 @@ const FR: Translations = {
     playlistHideQueue: "Réduire",
     playlistWaitingLabel: "En attente",
     playlistConcurrencyHint: "Séquentiel · 1 à 1",
+    ytPlaylistVideosCount: (count) => (count > 1 ? `${count} vidéos` : `${count} vidéo`),
+    ytPlaylistSelectedCount: (selected, total) => `${selected} / ${total} sélectionnées`,
+    ytPlaylistSelectAll: "Tout sélectionner",
+    ytPlaylistSelectFiltered: "Tout sélectionner (filtre)",
+    ytPlaylistCurrentOnly: "Cette vidéo uniquement",
+    ytPlaylistCurrentBadge: "Lien",
+    ytPlaylistSearchPlaceholder: "Filtrer les vidéos…",
+    ytPlaylistSearchAria: "Filtrer les vidéos de la playlist",
+    ytPlaylistClearSearchAria: "Effacer le filtre",
+    ytPlaylistNoMatches: "Aucune vidéo ne correspond à ce filtre.",
+    ytPlaylistListAria: "Vidéos de la playlist YouTube",
+    ytPlaylistDownloadSelected: (count) =>
+      count > 1 ? `Télécharger ${count} vidéos` : `Télécharger ${count} vidéo`,
+    ytPlaylistDownloadOneTitle: (title) => `Télécharger « ${title} »`,
+    ytPlaylistCappedHint: (loaded, total) => `${loaded} premières affichées sur ${total}`,
     retryLinkTitle: "Réessayer d'analyser ce lien",
     retry: "Réessayer",
     clearErrorAria: "Effacer l'erreur et le lien",
@@ -605,7 +634,7 @@ const EN: Translations = {
     updateAvailableTooltip: "Update available for DOWN+, yt-dlp, or FFmpeg",
     openGithub: "Open DOWN+ GitHub repository",
     openReleaseNotes: "View what’s new in this release",
-    devVersion: "v27.0.0-beta",
+    devVersion: "v27.0.0-beta.2",
   },
   home: {
     ariaHome: "DOWN+ Home",
@@ -697,6 +726,21 @@ const EN: Translations = {
     playlistHideQueue: "Collapse",
     playlistWaitingLabel: "Queued",
     playlistConcurrencyHint: "Sequential · 1 by 1",
+    ytPlaylistVideosCount: (count) => (count === 1 ? "1 video" : `${count} videos`),
+    ytPlaylistSelectedCount: (selected, total) => `${selected} / ${total} selected`,
+    ytPlaylistSelectAll: "Select all",
+    ytPlaylistSelectFiltered: "Select all filtered",
+    ytPlaylistCurrentOnly: "This video only",
+    ytPlaylistCurrentBadge: "Linked",
+    ytPlaylistSearchPlaceholder: "Filter videos…",
+    ytPlaylistSearchAria: "Filter playlist videos",
+    ytPlaylistClearSearchAria: "Clear filter",
+    ytPlaylistNoMatches: "No videos match this filter.",
+    ytPlaylistListAria: "YouTube playlist videos",
+    ytPlaylistDownloadSelected: (count) =>
+      count === 1 ? "Download 1 video" : `Download ${count} videos`,
+    ytPlaylistDownloadOneTitle: (title) => `Download "${title}"`,
+    ytPlaylistCappedHint: (loaded, total) => `Showing first ${loaded} of ${total}`,
     retryLinkTitle: "Retry analyzing this link",
     retry: "Retry",
     clearErrorAria: "Clear error and link",
@@ -914,7 +958,7 @@ const RU: Translations = {
     updateAvailableTooltip: "Доступно обновление для DOWN+, yt-dlp или FFmpeg",
     openGithub: "Открыть репозиторий DOWN+ на GitHub",
     openReleaseNotes: "Посмотреть изменения этой версии",
-    devVersion: "v27.0.0-beta",
+    devVersion: "v27.0.0-beta.2",
   },
   home: {
     ariaHome: "Главная DOWN+",
@@ -1008,6 +1052,20 @@ const RU: Translations = {
     playlistHideQueue: "Свернуть",
     playlistWaitingLabel: "Ожидание",
     playlistConcurrencyHint: "По очереди · 1 за 1",
+    ytPlaylistVideosCount: (count) => `${count} видео`,
+    ytPlaylistSelectedCount: (selected, total) => `Выбрано ${selected} из ${total}`,
+    ytPlaylistSelectAll: "Выбрать все",
+    ytPlaylistSelectFiltered: "Выбрать найденные",
+    ytPlaylistCurrentOnly: "Только это видео",
+    ytPlaylistCurrentBadge: "Из ссылки",
+    ytPlaylistSearchPlaceholder: "Фильтр видео…",
+    ytPlaylistSearchAria: "Фильтровать видео плейлиста",
+    ytPlaylistClearSearchAria: "Очистить фильтр",
+    ytPlaylistNoMatches: "Нет видео, подходящих под фильтр.",
+    ytPlaylistListAria: "Видео из плейлиста YouTube",
+    ytPlaylistDownloadSelected: (count) => `Скачать ${count} видео`,
+    ytPlaylistDownloadOneTitle: (title) => `Скачать «${title}»`,
+    ytPlaylistCappedHint: (loaded, total) => `Показаны первые ${loaded} из ${total}`,
     retryLinkTitle: "Повторить анализ ссылки",
     retry: "Повторить",
     clearErrorAria: "Очистить ошибку и ссылку",

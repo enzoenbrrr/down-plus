@@ -1,6 +1,6 @@
 [package]
 name = "down-plus"
-version = "27.0.0-beta"
+version = "27.0.0-beta.2"
 description = "DOWN+ — Téléchargeur vidéo et audio rapide propulsé par yt-dlp et FFmpeg"
 authors = ["DOWN+"]
 edition = "2021"

@@ -29,6 +29,7 @@ export type UiIconName =
   | "plus-small"
   | "refresh"
   | "screen"
+  | "search"
   | "social-network"
   | "star"
   | "tachometer-fast"

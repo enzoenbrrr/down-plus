@@ -58,6 +58,14 @@ export const PlaylistCard = memo(function PlaylistCard({
 
   const head = ordered[0];
   const playlistTitle = head?.playlistTitle || head?.title || "Playlist";
+  const isSeriesPlaylist = ordered.some(
+    (it) => Boolean(it.seasonNumber) || Boolean(it.episodeNumber)
+  );
+  const isLandscapeThumb =
+    !isSeriesPlaylist &&
+    (head?.meta.aspectRatio === null ||
+      head?.meta.aspectRatio === undefined ||
+      head.meta.aspectRatio >= 1.15);
   const palette = useMemo(
     () => head?.cardColors ?? getFallbackPalette(playlistId + playlistTitle),
     [head?.cardColors, playlistId, playlistTitle]
@@ -114,7 +122,7 @@ export const PlaylistCard = memo(function PlaylistCard({
       aria-label={playlistTitle}
     >
       <div className="playlist-card-head">
-        <div className="playlist-thumb-box">
+        <div className={`playlist-thumb-box ${isLandscapeThumb ? "is-landscape" : ""}`}>
           {head.thumbnail && !imgError ? (
             <img
               src={head.thumbnail}
@@ -234,14 +242,26 @@ export const PlaylistCard = memo(function PlaylistCard({
             return (
               <li
                 key={item.id}
-                className={`playlist-row is-${item.status}`}
+                className={`playlist-row is-${item.status} ${!isSeriesPlaylist ? "has-video-title" : ""}`}
               >
                 <span
-                  className="playlist-row-code"
-                  title={item.serverLabel ? `${epTag} · ${item.serverLabel}` : epTag}
+                  className={`playlist-row-code ${!isSeriesPlaylist ? "is-compact" : ""}`}
+                  title={
+                    !isSeriesPlaylist
+                      ? item.title
+                      : item.serverLabel
+                        ? `${epTag} · ${item.serverLabel}`
+                        : epTag
+                  }
                 >
                   {epTag}
                 </span>
+
+                {!isSeriesPlaylist && (
+                  <span className="playlist-row-title" title={item.title}>
+                    {item.title}
+                  </span>
+                )}
 
                 <div className="playlist-row-center">
                   {isRunning && (
@@ -250,7 +270,7 @@ export const PlaylistCard = memo(function PlaylistCard({
                         className="kino-progress playlist-mini-progress"
                         max={100}
                         value={isIndeterminate ? undefined : item.progress}
-                        aria-label={t.card.progressFor(epTag)}
+                        aria-label={t.card.progressFor(isSeriesPlaylist ? epTag : item.title)}
                       />
                       <span className="playlist-row-live">{liveDetail}</span>
                     </div>

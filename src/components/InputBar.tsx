@@ -30,6 +30,8 @@ import {
   type DownloadRequest,
   type LocalMediaInfo,
   type MediaMode,
+  type PlaylistMediaData,
+  type PlaylistVideoItem,
   type ProbePartial,
   type ProbedEpisode,
   type ProbedMedia,
@@ -60,6 +62,7 @@ import {
 import { LiquidGlassGroup } from "./LiquidGlassGroup";
 import { SourceBadge } from "./SourceBadge";
 import { UiIcon } from "./UiIcon";
+import { YoutubePlaylistPanel } from "./YoutubePlaylistPanel";
 
 interface InputBarProps {
   mode: MediaMode;
@@ -338,6 +341,7 @@ interface UrlPreviewSnapshot {
   referer: string | null;
   episodes: ProbedEpisode[];
   coflix: CoflixMediaData | null;
+  playlist: PlaylistMediaData | null;
 }
 
 function getInitialBrowserDemoPreview(): {
@@ -692,6 +696,7 @@ export const InputBar = memo(function InputBar({
         referer: init.probed.referer ?? null,
         episodes: init.probed.episodes ?? [],
         coflix: init.probed.coflix ?? null,
+        playlist: init.probed.playlist ?? null,
       };
     }
     if (init.probing) {
@@ -708,6 +713,7 @@ export const InputBar = memo(function InputBar({
         referer: init.partial?.referer ?? null,
         episodes: [],
         coflix: null,
+        playlist: null,
       };
     }
     return null;
@@ -724,14 +730,10 @@ export const InputBar = memo(function InputBar({
   const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(
     () => new Set((demoInit.current?.probed?.episodes ?? []).map((ep) => ep.lecteurId))
   );
-  const [queuedEpisodeIds, setQueuedEpisodeIds] = useState<Set<string>>(() => new Set());
-  const [submittingEpisodeId, setSubmittingEpisodeId] = useState<string | null>(null);
 
   // Coflix native movie & multi-season series state
   const [coflixActiveSeason, setCoflixActiveSeason] = useState<number>(1);
   const [coflixSelectedKeys, setCoflixSelectedKeys] = useState<Set<string>>(() => new Set());
-  const [coflixQueuedKeys, setCoflixQueuedKeys] = useState<Set<string>>(() => new Set());
-  const [coflixSubmittingEpKey, setCoflixSubmittingEpKey] = useState<string | null>(null);
   const [coflixServerOverrides, setCoflixServerOverrides] = useState<Record<string, CoflixServer>>(
     {}
   );
@@ -739,6 +741,11 @@ export const InputBar = memo(function InputBar({
   const [coflixPrefHost, setCoflixPrefHost] = useState<string | null>(null);
   const [coflixResolvingEpKey, setCoflixResolvingEpKey] = useState<string | null>(null);
   const [coflixMovieServerIdx, setCoflixMovieServerIdx] = useState<number | null>(null);
+
+  // YouTube playlist / Mix video selection state
+  const [ytPlaylistSelectedIds, setYtPlaylistSelectedIds] = useState<Set<string>>(
+    () => new Set((demoInit.current?.probed?.playlist?.items ?? []).map((it) => it.id))
+  );
 
   const [inputFocused, setInputFocused] = useState(false);
 
@@ -981,9 +988,16 @@ export const InputBar = memo(function InputBar({
 
   const probedEpisodes = probed?.episodes ?? [];
   const probedCoflix = probed?.coflix ?? null;
+  const probedYoutubePlaylist = probed?.playlist ?? null;
   const isCoflixSeries = Boolean(probedCoflix && probedCoflix.seasons.length > 0);
-  const isProbedSeries = probedEpisodes.length > 0 || isCoflixSeries;
+  const isYoutubePlaylist = Boolean(
+    probedYoutubePlaylist && probedYoutubePlaylist.items.length > 0
+  );
+  const isProbedSeries = probedEpisodes.length > 0 || isCoflixSeries || isYoutubePlaylist;
   const selectedEpisodesCount = useMemo(() => {
+    if (isYoutubePlaylist && probedYoutubePlaylist) {
+      return probedYoutubePlaylist.items.filter((it) => ytPlaylistSelectedIds.has(it.id)).length;
+    }
     if (isCoflixSeries && probedCoflix) {
       let count = 0;
       for (const s of probedCoflix.seasons) {
@@ -996,11 +1010,22 @@ export const InputBar = memo(function InputBar({
       return count;
     }
     return probedEpisodes.filter((ep) => selectedEpisodeIds.has(ep.lecteurId)).length;
-  }, [isCoflixSeries, probedCoflix, coflixSelectedKeys, probedEpisodes, selectedEpisodeIds]);
+  }, [
+    isYoutubePlaylist,
+    probedYoutubePlaylist,
+    ytPlaylistSelectedIds,
+    isCoflixSeries,
+    probedCoflix,
+    coflixSelectedKeys,
+    probedEpisodes,
+    selectedEpisodeIds,
+  ]);
 
-  const totalSeriesEpisodesCount = isCoflixSeries
-    ? probedCoflix?.episodeCount ?? 0
-    : probedEpisodes.length;
+  const totalSeriesEpisodesCount = isYoutubePlaylist
+    ? probedYoutubePlaylist?.items.length ?? 0
+    : isCoflixSeries
+      ? probedCoflix?.episodeCount ?? 0
+      : probedEpisodes.length;
 
   const hasReadyUrlMetadata = Boolean(
     !isLocalMode &&
@@ -1041,6 +1066,7 @@ export const InputBar = memo(function InputBar({
         referer: probed.referer ?? null,
         episodes: probed.episodes ?? [],
         coflix: probed.coflix ?? null,
+        playlist: probed.playlist ?? null,
       };
     }
     const partial = partialProbe && partialProbe.url === trimmed ? partialProbe : null;
@@ -1057,6 +1083,7 @@ export const InputBar = memo(function InputBar({
       referer: partial?.referer ?? null,
       episodes: [],
       coflix: null,
+      playlist: null,
     };
   }, [showUrlPreview, probed, trimmed, isProbingCurrentUrl, partialProbe]);
 
@@ -1096,7 +1123,7 @@ export const InputBar = memo(function InputBar({
 
   const qualityChoices: string[] = realQualities
     ? ["Max", ...realQualities]
-    : probed
+    : probed && !isYoutubePlaylist
       ? ["Max"]
       : [...VIDEO_QUALITIES];
 
@@ -1112,7 +1139,7 @@ export const InputBar = memo(function InputBar({
 
   const fpsChoices: string[] = realFpsForQuality
     ? ["Max", ...realFpsForQuality]
-    : probed
+    : probed && !isYoutubePlaylist
       ? ["Max"]
       : [...VIDEO_FPS_OPTIONS];
 
@@ -1143,14 +1170,13 @@ export const InputBar = memo(function InputBar({
     setProbing(false);
     setProbingUrl(null);
     setSelectedEpisodeIds(new Set());
-    setQueuedEpisodeIds(new Set());
     setCoflixSelectedKeys(new Set());
-    setCoflixQueuedKeys(new Set());
     setCoflixServerOverrides({});
     setCoflixPrefLang(null);
     setCoflixPrefHost(null);
     setCoflixMovieServerIdx(null);
     setCoflixResolvingEpKey(null);
+    setYtPlaylistSelectedIds(new Set());
     setActiveQuality(quality);
     setActiveFps(fps);
     if (isLocalMode) {
@@ -1164,8 +1190,7 @@ export const InputBar = memo(function InputBar({
       probedInputUrlRef.current = cleaned;
       setProbed(result);
       setSelectedEpisodeIds(new Set((result.episodes ?? []).map((ep) => ep.lecteurId)));
-      setQueuedEpisodeIds(new Set());
-      setCoflixQueuedKeys(new Set());
+      setYtPlaylistSelectedIds(new Set((result.playlist?.items ?? []).map((it) => it.id)));
       setCoflixServerOverrides({});
       setCoflixPrefLang(null);
       setCoflixPrefHost(null);
@@ -1722,28 +1747,6 @@ export const InputBar = memo(function InputBar({
     setCoflixServerOverrides({});
   }
 
-  async function handleQuickDownloadCoflixEpisode(ep: CoflixEpisode) {
-    const cf = probed?.coflix;
-    if (!probed || !cf || submitting || coflixSubmittingEpKey) return;
-    const epKey = makeCoflixEpisodeKey(ep.season, ep.number);
-    setCoflixSubmittingEpKey(epKey);
-    try {
-      const { finalQuality, finalFps } = resolveVideoDownloadSpecs(probed);
-      await onSubmit(buildCoflixEpisodeDownloadRequest(probed, cf, ep, finalQuality, finalFps));
-      setCoflixQueuedKeys((prev) => {
-        const next = new Set(prev);
-        next.add(epKey);
-        return next;
-      });
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const parsed = humanizeLinkError(rawMsg, t);
-      onError(parsed.title, parsed.message);
-    } finally {
-      setCoflixSubmittingEpKey(null);
-    }
-  }
-
   function toggleEpisodeSelection(lecteurId: string) {
     setSelectedEpisodeIds((prev) => {
       const next = new Set(prev);
@@ -1765,24 +1768,57 @@ export const InputBar = memo(function InputBar({
     }
   }
 
-  async function handleQuickDownloadEpisode(ep: ProbedEpisode) {
-    if (!probed || submitting || submittingEpisodeId) return;
-    setSubmittingEpisodeId(ep.lecteurId);
-    try {
-      const { finalQuality, finalFps } = resolveVideoDownloadSpecs(probed);
-      await onSubmit(buildEpisodeDownloadRequest(probed, ep, finalQuality, finalFps));
-      setQueuedEpisodeIds((prev) => {
-        const next = new Set(prev);
-        next.add(ep.lecteurId);
-        return next;
-      });
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const parsed = humanizeLinkError(rawMsg, t);
-      onError(parsed.title, parsed.message);
-    } finally {
-      setSubmittingEpisodeId(null);
-    }
+  function buildYoutubePlaylistVideoRequest(
+    media: ProbedMedia,
+    video: PlaylistVideoItem,
+    finalQuality: string,
+    finalFps: string
+  ): DownloadRequest {
+    return {
+      url: video.url,
+      mode,
+      format,
+      quality: finalQuality,
+      fps: finalFps,
+      playlistTitle: media.title,
+      probed: {
+        url: video.url,
+        title: video.title,
+        thumbnail: video.thumbnail ?? media.thumbnail,
+        meta: {
+          uploader: video.uploader ?? media.meta.uploader,
+          viewCount: null,
+          likeCount: null,
+          durationSecs: video.durationSecs ?? null,
+          releaseYear: null,
+          genre: null,
+          extractor: "YouTube",
+          aspectRatio: 16 / 9,
+        },
+        cardColors: null,
+        availableQualities: [],
+        availableFps: [],
+        fpsByQuality: {},
+        maxQuality: null,
+        maxFps: null,
+        videoSizes: {},
+        audioSizes: {},
+        referer: null,
+        customFilename: null,
+        episodes: [],
+        coflix: null,
+        playlist: null,
+      },
+    };
+  }
+
+  function handleYtPlaylistToggleVideo(id: string) {
+    setYtPlaylistSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   async function submitCurrent() {
@@ -1832,6 +1868,21 @@ export const InputBar = memo(function InputBar({
     try {
       const media = probed;
       const { finalQuality, finalFps } = resolveVideoDownloadSpecs(media);
+
+      if (media.playlist && media.playlist.items.length > 0) {
+        const chosen = media.playlist.items.filter((it) => ytPlaylistSelectedIds.has(it.id));
+        if (chosen.length === 0) return;
+        const requests = chosen.map((it) =>
+          buildYoutubePlaylistVideoRequest(media, it, finalQuality, finalFps)
+        );
+        if (requests.length === 1) {
+          await onSubmit(requests[0]);
+        } else {
+          await onSubmitPlaylist(requests, media.title);
+        }
+        clearInputAndPreview();
+        return;
+      }
 
       if (media.coflix && media.coflix.seasons.length > 0) {
         const cf = media.coflix;
@@ -1996,9 +2047,14 @@ export const InputBar = memo(function InputBar({
 
   const activeEpisodes = activeUrlPreview?.episodes ?? [];
   const activeCoflix = activeUrlPreview?.coflix ?? null;
+  const activeYoutubePlaylist = activeUrlPreview?.playlist ?? null;
   const isCoflixSeriesPreview = Boolean(activeCoflix && activeCoflix.seasons.length > 0);
   const isCoflixMoviePreview = Boolean(activeCoflix && activeCoflix.seasons.length === 0);
-  const isSeriesPreview = activeEpisodes.length > 0 || isCoflixSeriesPreview;
+  const isYoutubePlaylistPreview = Boolean(
+    activeYoutubePlaylist && activeYoutubePlaylist.items.length > 0
+  );
+  const isSeriesPreview =
+    activeEpisodes.length > 0 || isCoflixSeriesPreview || isYoutubePlaylistPreview;
   const isExpandedSeriesCard = Boolean(
     showPreview && activePreviewKind === "url" && isSeriesPreview
   );
@@ -2009,15 +2065,19 @@ export const InputBar = memo(function InputBar({
         ? t.input.sendConvertSingle(convFormat)
         : t.input.sendConvertMulti(localFiles.length)
       : t.input.sendProbingFiles
-    : isProbedSeries
+    : isYoutubePlaylist
       ? selectedEpisodesCount > 0
-        ? t.input.downloadSelectedEpisodes(selectedEpisodesCount)
-        : t.input.episodesSelectedCount(0, totalSeriesEpisodesCount)
-      : hasReadyUrlMetadata
-        ? t.input.sendDownload
-        : probing
-          ? t.input.sendProbing
-          : t.input.sendWaiting;
+        ? t.input.ytPlaylistDownloadSelected(selectedEpisodesCount)
+        : t.input.ytPlaylistSelectedCount(0, totalSeriesEpisodesCount)
+      : isProbedSeries
+        ? selectedEpisodesCount > 0
+          ? t.input.downloadSelectedEpisodes(selectedEpisodesCount)
+          : t.input.episodesSelectedCount(0, totalSeriesEpisodesCount)
+        : hasReadyUrlMetadata
+          ? t.input.sendDownload
+          : probing
+            ? t.input.sendProbing
+            : t.input.sendWaiting;
 
   const gooBorderColor = dragActive
     ? "rgb(255 206 137 / 0.65)"
@@ -2754,7 +2814,16 @@ export const InputBar = memo(function InputBar({
                       </>
                     )}
 
-                    {!isCoflixSeriesPreview && isSeriesPreview && (
+                    {isYoutubePlaylistPreview && activeYoutubePlaylist && (
+                      <span className="kino-preview-meta-item kino-field-reveal">
+                        <UiIcon name="list-check" size={11} />
+                        <span>
+                          {t.input.ytPlaylistVideosCount(activeYoutubePlaylist.items.length)}
+                        </span>
+                      </span>
+                    )}
+
+                    {!isCoflixSeriesPreview && !isYoutubePlaylistPreview && isSeriesPreview && (
                       <span className="kino-preview-meta-item kino-field-reveal">
                         <UiIcon name="film" size={11} />
                         <span>{t.input.episodesCount(activeEpisodes.length)}</span>
@@ -2836,8 +2905,6 @@ export const InputBar = memo(function InputBar({
                   activeSeason={coflixActiveSeason}
                   onChangeSeason={handleCoflixChangeSeason}
                   selectedEpisodeKeys={coflixSelectedKeys}
-                  queuedEpisodeKeys={coflixQueuedKeys}
-                  submittingEpisodeKey={coflixSubmittingEpKey}
                   episodeServerOverrides={coflixServerOverrides}
                   preferredLang={coflixPrefLang}
                   preferredHost={coflixPrefHost}
@@ -2849,15 +2916,25 @@ export const InputBar = memo(function InputBar({
                   onSelectEpisodeServer={handleCoflixSelectEpisodeServer}
                   onRequestEpisodeServers={handleCoflixRequestEpisodeServers}
                   onApplyPreset={handleCoflixApplyPreset}
-                  onQuickDownloadEpisode={handleQuickDownloadCoflixEpisode}
                 />
               )}
 
-              {!activeCoflix && isSeriesPreview && (
+              {isYoutubePlaylistPreview && activeYoutubePlaylist && (
+                <YoutubePlaylistPanel
+                  playlist={activeYoutubePlaylist}
+                  showPreview={showPreview}
+                  isDisabled={isDisabled}
+                  selectedIds={ytPlaylistSelectedIds}
+                  onToggleVideo={handleYtPlaylistToggleVideo}
+                  onSetSelection={setYtPlaylistSelectedIds}
+                />
+              )}
+
+              {!activeCoflix && !isYoutubePlaylistPreview && isSeriesPreview && (
                 <div className="kino-episodes-section">
                   <div className="kino-episodes-head">
                     <span className="kino-episodes-count">
-                      {t.input.episodesSelectedCount(selectedEpisodesCount, activeEpisodes.length)}
+                      {selectedEpisodesCount} / {activeEpisodes.length}
                     </span>
                     <button
                       type="button"
@@ -2879,8 +2956,6 @@ export const InputBar = memo(function InputBar({
                   >
                     {activeEpisodes.map((ep) => {
                       const isSelected = selectedEpisodeIds.has(ep.lecteurId);
-                      const isQueued = queuedEpisodeIds.has(ep.lecteurId);
-                      const isEpisodeSubmitting = submittingEpisodeId === ep.lecteurId;
                       const epDuration = formatDuration(ep.durationSecs ?? null, lang);
                       const epBytes = resolveEpisodeEstimatedBytes(
                         ep,
@@ -2893,26 +2968,22 @@ export const InputBar = memo(function InputBar({
                       );
                       const epSizeLabel = formatFileSize(epBytes, lang);
                       const isMetaLoading = !ep.metaProbed && !epDuration && !epSizeLabel;
+                      const cbId = `sc-ep-${uid}-${ep.lecteurId}`;
                       return (
                         <li
                           key={ep.lecteurId}
-                          className={`kino-episode-row ${isSelected ? "is-selected" : ""} ${isQueued ? "is-queued" : ""}`}
+                          className={`kino-episode-row ${isSelected ? "is-selected" : ""}`}
                         >
-                          <button
-                            type="button"
-                            className="kino-episode-select-btn"
-                            tabIndex={showPreview ? 0 : -1}
-                            disabled={isDisabled}
-                            aria-pressed={isSelected}
-                            aria-label={t.input.episodeLabel(ep.number)}
-                            onClick={() => toggleEpisodeSelection(ep.lecteurId)}
-                          >
-                            <span
-                              className={`kino-episode-check ${isSelected ? "is-checked" : ""}`}
-                              aria-hidden="true"
-                            >
-                              {isSelected && <UiIcon name="check" size={10} />}
-                            </span>
+                          <label htmlFor={cbId} className="kino-episode-select-label">
+                            <input
+                              id={cbId}
+                              type="checkbox"
+                              className="kino-select-checkbox"
+                              checked={isSelected}
+                              disabled={isDisabled}
+                              tabIndex={showPreview ? 0 : -1}
+                              onChange={() => toggleEpisodeSelection(ep.lecteurId)}
+                            />
                             <span className="kino-episode-badge">
                               {formatEpisodeBadge(ep.number)}
                             </span>
@@ -2946,26 +3017,7 @@ export const InputBar = memo(function InputBar({
                                 </>
                               )}
                             </span>
-                          </button>
-
-                          {isQueued ? (
-                            <span className="kino-episode-queued-pill">
-                              <UiIcon name="check" size={10} />
-                              <span>{t.input.episodeQueuedLabel}</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="kino-episode-dl-btn"
-                              tabIndex={showPreview ? 0 : -1}
-                              disabled={isDisabled || isEpisodeSubmitting}
-                              onClick={() => handleQuickDownloadEpisode(ep).catch(() => {})}
-                              title={t.input.downloadEpisodeTitle(ep.number)}
-                              aria-label={t.input.downloadEpisodeTitle(ep.number)}
-                            >
-                              <UiIcon name="download" size={12} />
-                            </button>
-                          )}
+                          </label>
                         </li>
                       );
                     })}
